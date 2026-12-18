@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Fewzen AI · Offline preview</title>
+<style>body{background:#041318;color:#c0f8e8;text-align:center;margin:0;font:16px system-ui}canvas{width:min(100vw,145vh);display:block;margin:auto}button{border:1px solid #447;margin:8px;border-radius:30px;background:#113735;color:white;padding:12px 20px;cursor:pointer}</style>
+<canvas width="1280" height="720"></canvas><p>Offline preview · No meeting or audio connected</p>
+<button>Listening</button><button>Thinking</button><button>Speaking</button>
+<script src="orb.js"></script><script>
+const ctx=document.querySelector('canvas').getContext('2d');let state='listening'
+for(const b of document.querySelectorAll('button'))b.onclick=()=>state=b.innerText.toLowerCase()
+function frame(ms){fewzenFrame(ctx,1280,720,ms/900,state==='speaking'?.6+.35*Math.sin(ms/73):0,state);requestAnimationFrame(frame)}
+requestAnimationFrame(frame)</script></html>

@@ -1,3 +1,27 @@
+# Fewzen Meet · local Google Meet pilot
+
+One Mac launcher runs the meeting participant in Joinly v0.5.4, with Whisper and Kokoro in Docker and Qwen3 8B in Ollama on the Mac. The camera displays a Fewzen orb driven by the generated speech. Google Meet still requires internet. No paid meeting API or external inference key is needed.
+
+## Quick start
+
+Use a Mac with Docker Desktop, Ollama and Node 22+. From the fork root run `zsh Fewzen.command` or make it executable with `chmod +x Fewzen.command` and double-click it. First use starts Docker and Ollama and downloads missing models and the official Joinly container, which can take several GB. The launcher uses the pinned release image and mounts only the local worker folder read-only. No Joinly HTTP server is exposed.
+
+1. **Local call.** Start an empty Google Meet that allows guests. Choose 1 and paste the link. Confirm consent before joining. Admit Fewzen AI, wait for its spoken introduction and ask “Fewzen, what have we discussed?” Pause after questions. Type `leave` in Terminal and press Return to stop.
+2. **Call with Fewzen sync.** Choose 2 and enter a staff read/write key at the hidden prompt. Select an internal test workspace. Only the Mac process uses this key. A private meeting draft updates roughly every five seconds as speech arrives. Ask “Fewzen, transcript status?” for the confirmed count.
+3. **Preview orb.** Offline visual rehearsal with simulated states.
+4. **Tests.** Offline checks with simulated Docker, Ollama and MCP responses.
+5. **Recover synced draft.** After stopping a synced call, retry a failed save into the same workspace. This cannot upload a local-only call.
+
+## Limits
+
+This pilot uses English speech and a standard synthetic voice. The wake phrase is matched against recognised text. It may miss an address or mishear “fusion”. Wait until the agent finishes speaking before asking again. Speaker attribution and the browser controls depend on Meet. A signed-in-only meeting cannot admit the guest. If the host stops the call, verify the participant has left and stop the launcher.
+
+Transcripts appear in Terminal and in owner-only, unencrypted JSON files under `~/Library/Application Support/Fewzen Meet Local`. Keep the computer awake and remove local files after review as appropriate. With sync enabled the current Fewzen transcript limit is 100,000 characters. Beyond this the local file continues but cloud sync stops. Local replies use recent spoken context. The assistant has no spoken access to project files, publication or arbitrary actions.
+
+The upstream Joinly documentation below covers other configurations. The Fewzen launcher does not need those setup steps.
+
+---
+
 <p align="center">
   <a href="https://github.com/joinly-ai/assets">
     <picture>
