@@ -2,7 +2,13 @@
 
 Open [the local lab](http://127.0.0.1:8792/) on the Mac Studio. It binds only to loopback because it serves the personal portrait textures. It is independent of the LAN generation queue. **Play** compares the fixed-camera reference and the 3D render on a single narration clock. Use **Orbit** for a full camera rotation, **Head angle** to turn the head relative to the shoulders, and **Inspect mesh** to examine shape without the textures. **Restart** centres both controls. **Blink** previews a blink without changing the selected expression or audio position. **HQ** raises the drawing buffer from 1280 × 720 to 2560 × 1440. Both modes use the same ear and hair geometry. **Export animated GLB** includes geometry, embedded portrait textures, morph targets and motion for the selected take. Keep that file private. The GLB does not carry voice audio.
 
-**Speak live** sends one short English sentence to the local Matthew model. Output streams directly into Web Audio. The cold model can take several seconds to initialise and unloads after five minutes idle. Live playback analyses the scheduled audio in 10 ms blocks. It estimates opening, rounding and frication from energy and frequency bands. It has no exact phoneme timestamps. Recorded playback combines phoneme timing with an envelope from the narration. Stop interrupts playback locally. An in-progress synthesis may finish before the next line can be submitted. No meeting is joined and no microphone is recorded.
+**Speak live** sends one short English sentence to the local Matthew model. Output streams directly into Web Audio. The cold model can take several seconds to initialise and unloads after five minutes idle. Live playback analyses the scheduled audio in 10 ms blocks. It combines acoustic features with local HeadAudio predictions on the playback clock. The live model estimates speech shapes, including lip closures and tongue contact. It has no exact phoneme timestamps. Recorded playback combines phoneme timing with an envelope from the narration. Stop interrupts playback locally. An in-progress synthesis may finish before the next line can be submitted. No meeting is joined and no microphone is recorded.
+
+## Live delivery requirement
+
+Use the custom Matthew 3D rig at 1920 × 1080, 16:9, 30 fps for website and meeting video. This is a production requirement. The lab quality buttons, offline MP4 results and legacy meeting camera are separate paths.
+
+For a streamed session, render at native resolution and check the decoded video at the receiving end. Report startup separately from steady state. Log frame dimensions, decoded frame rate, dropped frames and freezes. Flag any reduced resolution or cadence as degraded. Verify a real remote call with speech and interruptions before claiming platform support. A local WebRTC loopback cannot establish the quality delivered by a conferencing service.
 
 ## Run from the meetings directory
 
@@ -45,9 +51,25 @@ The geometry is fitted specifically to this set of 1122 × 1402 portraits. The n
 
 Recorded smiles relax at the mouth before the cheeks. Thinking and looking poses ease back during long lines. Recorded and streamed speech trigger a small nod and brow lifts on voiced accents, with separate controls for the inner ridge, each arch and the inward pull. Recorded questions also lift the brows near the end of the line. The brow geometry stays anchored at the eye margins.
 
-The mandible turns around an axis below the ears. It moves through short closures while the lips meet independently for p, b and m. Rounding, lip tuck, spreading and tongue elevation overlap adjacent phonemes. Upper teeth stay fixed to the skull. The lower teeth follow the jaw. The tongue has separate controls for tip lift, extension, dorsum height and the central groove. Timed dental fricatives bring the tip between the incisors. For l, t, d and n, the tip rises behind them. Live speech uses conservative estimates from the audio spectrum and leaves full dental extension to timed recordings. These surfaces use the speaking portrait. They approximate the unseen anatomy.
+The mandible turns around an axis below the ears. It moves through short closures while the lips meet independently for p, b and m. Rounding, lip tuck, spreading and tongue elevation overlap adjacent phonemes. Upper teeth stay fixed to the skull. The lower teeth follow the jaw. The tongue has separate controls for tip lift, extension, dorsum height and the central groove. Timed dental fricatives bring the tip between the incisors. For l, t, d and n, the tip rises behind them. In live speech, isolated consonant predictions are suppressed. Sustained TH predictions permit tongue extension when there is space between the lips. These surfaces use the speaking portrait. They approximate the unseen anatomy.
 
 Use `node bench.mjs --quick --hq --speech --tongue --movie` from this directory for the recorded example and close-up frames. `node bench.mjs --hq` tests full playback and four streamed lines and exports the animated GLB. Run `npm test` after the export to check motion and timing.
+
+## Mouth study
+
+Open [the mouth close-up](http://127.0.0.1:8792/#mouth). The study uses the local test take if present. Play at normal, half or quarter speed. Hold a sound to freeze its mouth pose and rotate the head with the existing angle control. Play releases the hold. **Speak live** always uses streaming analysis. The playback selector compares recorded audio on a shared clock.
+
+- **Timed speech** uses the shot's stored timings. New English 3D films use [Wav2Vec2 TIMIT](https://huggingface.co/proclivitystudios/vitouphy-wav2vec2-xls-r-300m-timit-phoneme-ONNX) on the final paced audio when installed by `bash fewzen/lab/setup-matthew.sh`. This is phoneme recognition with estimated boundaries. Previously saved jobs retain their timings. Missing weights, empty predictions, other languages and legacy renderers use the original timing guide. Only Matthew's audio is delivered.
+- **HeadAudio** uses the bundled MIT-licensed English processor and a separately installed model on the recording for comparison. Live speech feeds the same processor as audio arrives. Replaying the complete buffer can differ near chunk boundaries.
+- **UniTalker blend** uses a baked local experiment, combining nine output channels with timed contact poses. It uses future audio context. It is disabled for takes without a sidecar and never required by the queue or browser stream. The [DLP3D model](https://github.com/dlp3d-ai/audio2face) was evaluated locally. The ONNX file is outside the repository. Check separate weight rights before product distribution.
+
+To benchmark an authorised local copy of `unitalker_v0.4.0_base.onnx`, run the following from the repository root on a short test take containing narration.wav. It writes or replaces unitalker.json in that folder. Restart the lab or reload to see the blend. Add `--coreml` to compare mixed Core ML and CPU execution.
+
+```sh
+.fewzen-avatar/lab/venv/bin/python fewzen/three/bench-mouth.py .fewzen-avatar/three-test/mouth-v2/new .fewzen-avatar/three-test/mouth-v2/uni.onnx
+```
+
+The dental arches use ten separate crown surfaces per arch, batched together. The cavity, gum and palate shading, tongue movement and dental contacts are approximations. This rig has no physical collision solver or measured dental scan. The browser's dynamic enamel lighting is baked as a static material in GLB exports.
 
 ## Additional views
 

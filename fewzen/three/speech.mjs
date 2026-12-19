@@ -2,7 +2,7 @@ const clamp = (x) => Math.max(0, Math.min(1, x))
 const blend = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 const rest = [0, 0, 0, 0, 0, 0]
 // Lip aperture, protrusion, spread, lower lip tuck, tongue tip, lip seal.
-function pose(p) {
+export function pose(p) {
   if (/[pbm]/u.test(p)) return [0, 0, 0, 0, 0, 1]
   if (/[fv]/u.test(p)) return [0.13, 0, 0.23, 1, 0, 0]
   if (/[uwʊʉ]/u.test(p)) return [0.32, 1, 0, 0, 0, 0]
@@ -10,12 +10,12 @@ function pose(p) {
   if (/[aɑæʌ]/u.test(p)) return [0.98, 0, 0.13, 0, 0, 0]
   if (/[iɪje]/u.test(p)) return [0.31, 0, 0.85, 0, 0.12, 0]
   if (/[sz]/u.test(p)) return [0.17, 0.07, 0.46, 0, 0.35, 0]
-  if (/[tnd]/u.test(p)) return [0.23, 0, 0.17, 0, 0.69, 0]
+  if (/[tndɾ]/u.test(p)) return [0.23, 0, 0.17, 0, 0.69, 0]
   if (/[θð]/u.test(p)) return [0.31, 0, 0.18, 0, 1, 0]
   if (p === 'l') return [0.36, 0, 0.22, 0, 0.86, 0]
   if (/[ʃʒʧʤ]/u.test(p)) return [0.24, 0.61, 0, 0, 0.35, 0]
   if (/[ɹr]/u.test(p)) return [0.32, 0.43, 0, 0, 0.16, 0]
-  if (/[ɛɜ]/u.test(p)) return [0.61, 0, 0.48, 0, 0.07, 0]
+  if (/[ɛɜɝ]/u.test(p)) return [0.61, 0, 0.48, 0, 0.07, 0]
   if (/[əɐhŋɡgk]/u.test(p)) return [0.41, 0, 0.06, 0, 0.05, 0]
   return rest
 }
@@ -205,8 +205,11 @@ export function timeline(lines, features = null) {
     if (!local.length) continue
     frames.push({ at: Math.min(row.reply - 0.025, local[0].start - 0.05), p: rest, phone: '' })
     for (const f of local) {
-      const begin = f.start - 0.025,
-        end = f.end - 0.025
+      // The renderer anticipates guide-aligned speech. CTC centres are
+      // already on the final waveform and need no guide compensation.
+      const lead = row.phoneClock === 'ctc' ? -0.055 : 0.025
+      const begin = f.start - lead,
+        end = f.end - lead
       const pad = f.p[5] ? Math.max(0.021, (end - begin) * 0.36) : Math.max(0, (end - begin - 0.085) * 0.5)
       const at = (begin + end) / 2
       frames.push({ ...f, at, pad })

@@ -229,6 +229,12 @@
         <button id="idle">Listen</button><button id="think">Think</button><button id="smile">Smile</button><button id="blink">Blink</button>
       </nav>
     </div>
+    <nav style="margin-top:14px">
+      <button id="mouthZoom" aria-pressed="false">Mouth close-up</button>
+      <label>Speed <select id="speed"><option value="1">Normal</option><option value=".5">½ speed</option><option value=".25">¼ speed</option></select></label>
+      <label>Playback <select id="speechMode"><option value="timed">Timed speech</option><option value="head">HeadAudio</option><option id="neural" value="neural" disabled>UniTalker blend</option></select></label>
+      <label>Hold sound <select id="hold"><option value="">Off</option><option value="m">M / B / P</option><option value="f">F / V</option><option value="θ">TH</option><option value="s">S / Z</option><option value="l">L</option><option value="u">OO</option><option value="ɑ">AH</option><option value="i">EE</option></select></label>
+    </nav>
     <div class="frames" id="frames">
       <figure id="reference">
         <video id="film" muted playsinline preload="auto"></video>

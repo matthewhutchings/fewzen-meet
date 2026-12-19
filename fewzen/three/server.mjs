@@ -12,6 +12,7 @@ const types = {
   '.js': 'text/javascript',
   '.json': 'application/json',
   '.mp4': 'video/mp4',
+  '.bin': 'application/octet-stream',
   '.wav': 'audio/wav',
   '.png': 'image/png',
 }
@@ -22,6 +23,7 @@ export async function start(port = 8792, frames = null) {
     'index.html',
     'lab.mjs',
     'portrait.mjs',
+    'oral.mjs',
     'skin.mjs',
     'muscles.mjs',
     'hair.mjs',
@@ -30,6 +32,11 @@ export async function start(port = 8792, frames = null) {
     'performance.mjs',
     'camera.mjs',
     'live.mjs',
+    'visemes.mjs',
+    ...['classifier', 'mfcc', 'parameters', 'processor', 'ringbuffer', 'training', 'vadgate'].map(
+      (k) => 'headaudio/' + k + '.mjs',
+    ),
+    'headaudio/model-en-mixed.bin',
   ])
     files.set('/' + f, join(dir, f))
   files.set('/mesh.json', join(local, 'three-test/mesh.json'))
@@ -66,13 +73,16 @@ export async function start(port = 8792, frames = null) {
         const { title, voice, performance } = JSON.parse(await readFile(join(folder, 'script.json')))
         if (voice !== 'matthew') return
         const names = ['timing.json', 'narration.wav']
+        const neural = (await stat(join(folder, 'unitalker.json')).catch(() => null))?.isFile() ?? false
+        if (neural) names.push('unitalker.json')
         if (video) names.push('presenter.mp4')
         for (const name of names) await stat(join(folder, name))
         for (const name of names) files.set('/takes/' + id + '/' + name, join(folder, name))
-        takes.push({ id, title, video, performance })
+        takes.push({ id, title, video, performance, neural })
       } catch {}
     }
     for (const id of ['business-1HjKcF', 'business-NAmbuQ']) await add(id, join(local, 'films', id), true)
+    await add('mouth-study', join(local, 'three-test/mouth-v2/new'), false)
     const jobs = join(local, 'generation/jobs')
     for (const id of await readdir(jobs).catch(() => [])) {
       if (!/^gen_[a-f0-9-]+$/.test(id)) continue

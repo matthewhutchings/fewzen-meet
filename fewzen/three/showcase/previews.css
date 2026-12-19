@@ -1,0 +1,22 @@
+#highlights .micro,#highlights button:not(.card){color:var(--lime)}
+#highlights h2 em{color:#cfe9d8}
+#highlights p{color:#c6d9d1}
+.jump{display:flex;gap:8px;flex-wrap:wrap;margin:32px 0}
+.jump a{border:1px solid #ffffff40;border-radius:24px;padding:8px 16px;font-size:14px}
+.jump a:hover{color:var(--ink);background:var(--lime)}
+#highlights article,.lesson{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1.44fr);gap:7%;padding:clamp(35px,5vw,75px) 0;border-top:1px solid #ffffff38}
+#highlights article:nth-of-type(even){grid-template-columns:minmax(0,1.44fr) minmax(0,1fr)}
+#highlights article:nth-of-type(even) .comparison{grid-column:1;grid-row:1}
+#highlights h3{font-size:clamp(32px,3.35vw,54px);margin:18px 0}
+#highlights article p,.lesson p{font-size:clamp(16px,1.25vw,20px);margin-top:14px}
+#highlights article [data-film]{margin-top:21px;border-bottom:1px solid #d3fc8670;font-weight:500;padding-bottom:3px;text-align:left}
+.comparison video{display:block;aspect-ratio:16/9;width:100%;border-radius:16px;background:#071915}
+#highlights .comparison button{color:#e3f4ea;font-size:14px;gap:8px;padding:12px 0}
+#highlights .comparison button:hover{color:var(--lime)}
+.lesson{padding-bottom:0}
+@media(max-width:800px){
+ #highlights article,#highlights article:nth-of-type(even),.lesson{grid-template-columns:minmax(0,1fr);gap:26px}
+ #highlights article:nth-of-type(even) .comparison{grid-column:auto;grid-row:auto}
+ #highlights .comparison button{font-size:13px}
+ .jump a{padding:6px 12px}
+}

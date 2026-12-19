@@ -171,6 +171,7 @@ export async function render(
     'speech',
     'performance',
     'portrait',
+    'oral',
     'hair',
     'muscles',
     'groom',

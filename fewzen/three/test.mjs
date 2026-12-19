@@ -94,6 +94,8 @@ test('exported neck moves with the head while the shirt stays anchored', async (
     'scmRight',
     'platysma',
     'suprahyoid',
+    'inhale',
+    'shoulderShift',
   ])
   assert.ok(
     gltf.animations.some((a) =>
@@ -117,16 +119,22 @@ test('exported neck moves with the head while the shirt stays anchored', async (
   // neckline in the 288 by 200 quad grid, regardless of its world height.
   assert.equal(rest.length, 289 * 201 * 3)
   const collarStart = 108 * 289 * 3
-  for (const target of prim.targets) {
+  for (const [index, target] of prim.targets.entries()) {
+    const movesShirt = ['inhale', 'shoulderShift'].includes(mesh.extras.targetNames[index])
+    let shoulderMovement = 0
     const delta = floats(target.POSITION)
     let movement = 0
     for (let i = 0; i < rest.length; i += 3) {
       const d = Math.hypot(delta[i], delta[i + 1], delta[i + 2])
       assert.ok(Number.isFinite(d))
-      if (i >= collarStart) assert.ok(d < 1e-5)
+      if (i >= collarStart) {
+        if (!movesShirt) assert.ok(d < 1e-5)
+        shoulderMovement = Math.max(shoulderMovement, d)
+      }
       movement = Math.max(movement, d)
     }
     assert.ok(movement > 0.01)
+    if (movesShirt) assert.ok(shoulderMovement > 0.01)
   }
 })
 
@@ -672,4 +680,35 @@ test('cinematic tracking preserves framing and stays continuous at segment bound
     assert.ok(Math.abs(gazeX) < 0.32 && Math.abs(gazeY) < 0.12)
   }
   assert.ok(cameraPath(8).turn > 10 && cameraPath(18).turn < -8)
+})
+
+test('HeadAudio PCM chunking preserves event timing', async () => {
+  const { detector, loadVisemes } = await import('./visemes.mjs')
+  const bin = await readFile(new URL('./headaudio/model-en-mixed.bin', import.meta.url))
+  const model = await loadVisemes('data:application/octet-stream;base64,' + bin.toString('base64'))
+  const a = detector(model),
+    b = detector(model)
+  const data = Float32Array.from(
+    { length: 24000 },
+    (_, i) => 0.15 * Math.sin(i * 0.07) + 0.04 * Math.sin(i * 0.91),
+  )
+  a.push(data)
+  for (let i = 0; i < data.length; i += 1431) b.push(data.slice(i, i + 1431), i / 24000)
+  assert.ok(a.events.length > 20)
+  assert.deepEqual(a.events, b.events)
+})
+test('live articulation suppresses isolated seals and gives sustained TH clearance', async () => {
+  const { speechMotion, neuralMotion } = await import('./visemes.mjs')
+  const f = Array.from({ length: 50 }, () => ({ level: 1, open: 0.65, formant: 0.7, hiss: 0.24, round: 0 }))
+  const events = (id) => Array.from({ length: 6 }, (_, i) => ({ id, t: 0.19 + 0.016 * i }))
+  const sealed = speechMotion(f, 0.2, events(5))
+  assert.equal(sealed.shape[0], 0)
+  assert.equal(sealed.shape[5], 1)
+  assert.equal(sealed.tongue.forward, 0)
+  assert.equal(speechMotion(f, 0.2, [{ id: 5, t: 0.234 }]).shape[5], 0)
+  assert.ok(speechMotion(f, 0.2, events(7)).tongue.forward > 0.45)
+  assert.equal(
+    neuralMotion({ ...sealed, hinge: 0.1 }, [[0.5, 0, 0, 0, 0, 0.3, 0.7, 0.5, 0.4]], 0).shape[0],
+    0,
+  )
 })

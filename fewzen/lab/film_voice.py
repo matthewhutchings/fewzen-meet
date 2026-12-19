@@ -88,16 +88,19 @@ def narrate(script, engine, cache=None, sink=None):
             print(f"Matthew · line {i + 1}/{len(script['lines'])}", flush=True)
             if "seed" in item:
                 options["seed"] = item["seed"]
-        key = json.dumps([i, spoken, script["voice"], script.get("language"), item["pace"], options])
+        key = json.dumps([vars(engine).get("clock_version"), i, spoken, script["voice"], script.get("language"), item["pace"], options])
+        direct = False
         part = cache / (hashlib.sha256(key.encode()).hexdigest() + ".npz") if cache else None
         if part and part.exists():
             try:
                 with np.load(part, allow_pickle=False) as data:
+                    direct = bool(data["direct"])
                     wav, phones = data["wav"], json.loads(str(data["phones"]))
             except (BadZipFile, ValueError, KeyError, EOFError):
                 part.unlink()
         if not part or not part.exists():
             wav, phones = engine.speak(spoken, script["voice"], item["pace"], **options)
+            direct = getattr(engine, "direct_timing", False) is True
         wav = np.array(wav, dtype="f", copy=True)
         if (
             len(wav) < rate // 4
@@ -107,7 +110,7 @@ def narrate(script, engine, cache=None, sink=None):
             raise ValueError(f"Bad synthesis on line {i + 1}")
         if part and not part.exists():
             tmp = part.with_suffix(".tmp.npz")
-            np.savez(tmp, wav=wav, phones=json.dumps(phones))
+            np.savez(tmp, wav=wav, phones=json.dumps(phones), direct=direct)
             tmp.replace(part)
         # Only taper the trimmed silence. Preserve the model's phone clock.
         fade = np.linspace(0, 1, 96)
@@ -120,6 +123,7 @@ def narrate(script, engine, cache=None, sink=None):
                 reply=pos / rate,
                 end=end / rate,
                 phones=phones,
+                **({"phoneClock":"ctc"} if direct else {}),
                 cue=item["cue"],
                 emotion=emotion,
                 expression=item.get("expression", "neutral"),
@@ -148,7 +152,7 @@ def record(source, out):
     if script["voice"] == "matthew":
         from matthew import Matthew
 
-        engine = Matthew(script.get("language", "en"))
+        engine = Matthew(script.get("language", "en"), direct=script.get("engine") == "3d")
     else:
         engine = Kokoro()
     cache = out / ".speech" if script.get("engine") == "3d" else None

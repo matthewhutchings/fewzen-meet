@@ -1,0 +1,64 @@
+<section class="dark" id="benchmarks"><div class="wrap">
+  <div class="row between sectiontop">
+    <div><div class="kicker micro">04 &nbsp; / &nbsp; Benchmarks</div>
+    <h2>Matthew <em>in numbers.</em></h2></div>
+    <div class="machine">Mac Studio · M1 Max · 32 GB<br>Local tests &nbsp; / &nbsp; 19 December 2026</div>
+  </div>
+  <div class="metrics">
+    <div><div class="micro">1080p video</div><strong>29.96 <small>fps</small></strong>
+      <p>Local WebRTC playback with cinematic hair. The decoder reported zero dropped frames and zero freezes.</p></div>
+    <div><div class="micro">10-minute film</div><strong>2<small>m</small> 17<small>s</small></strong>
+      <p>Time to render and encode 18,000 frames at 1080p. Generating and mastering the voice took another 6m 21s.</p></div>
+    <div><div class="micro">Warm response</div><strong>1.87 <small>s</small></strong>
+      <p>Median time from a typed question to scheduled speech across ten local turns. The first turn with unloaded models took 22 seconds.</p></div>
+  </div>
+  <details>
+    <summary>Live video and streaming speech</summary>
+    <p>Chrome sent H.264 video to a receiver on the same Mac using prerecorded speech timing. After warm-up, the receiver decoded 899 frames in 30.01 seconds at 6.36 Mbps. All seven samples measured 1920 × 1080.</p>
+    <p>In a separate three-line speech test, the first audio took 2.75 seconds cold and 0.89–1.04 seconds warm. Browser animation ran at 60 fps with no audio underruns. The browser and the video receiver measure different stages.</p>
+    <p>Remote participants, network conditions and meeting platforms remain untested.</p>
+    <button data-film="groom">Watch the hair and facial detail test ↗</button>
+  </details>
+  <details>
+    <summary>Film generation and reliability</summary>
+    <table>
+      <thead><tr><th>Output</th><th>Frames</th><th>Render time</th><th>Original size</th></tr></thead>
+      <tbody>
+        <tr><th>10 min · 1080p</th><td>18,000</td><td>2m 17s</td><td>424 MiB</td></tr>
+        <tr><th>60 min · 720p</th><td>108,000</td><td>14m 59s</td><td>1,311 MiB</td></tr>
+      </tbody>
+    </table>
+    <p>Both films run at 30 fps. Timings cover browser startup through initial MP4 assembly. Voice generation, final packaging and quality checks were separate. The jobs overlapped for part of the run.</p>
+    <p>The ten-minute walkthrough uses 72 new lines paced to fit 12 chapters. The hour-long stress test repeats existing audio. Sampled memory for Chrome and Node ranged from 1.10 to 1.94 GiB during that test, excluding the voice model and external GPU services.</p>
+    <p>In separate recovery tests, a cancelled render resumed from a verified segment and the renderer rebuilt a deliberately damaged segment.</p>
+    <button data-film="quote">Explore the 12 chapters ↗</button>
+  </details>
+  <details>
+    <summary>Conversation and transcription</summary>
+    <table>
+      <thead><tr><th>Local run</th><th>Text reply</th><th>Voice startup</th><th>Total</th></tr></thead>
+      <tbody>
+        <tr><th>Cold start</th><td>18.18 s</td><td>3.83 s</td><td>22.01 s</td></tr>
+        <tr><th>Live hair · 5 turns</th><td>0.67 s</td><td>0.79 s</td><td>1.47 s</td></tr>
+        <tr><th>Cinematic hair · 5 turns</th><td>1.05 s</td><td>0.99 s</td><td>2.15 s</td></tr>
+      </tbody>
+    </table>
+    <p>Qwen3 8B generated replies and Qwen3-TTS 1.7B generated speech. Warm totals ranged from 1.23 to 2.27 seconds. Each column shows its own median. Questions and reply lengths varied between groups, so the difference cannot be attributed to hair alone.</p>
+    <p>Separately, Whisper transcribed a clean 2.57-second recording in 215 ms on a warm CPU run (median). The conversation timings exclude microphone capture, transcription, silence detection, tool calls, network transit and speaker output.</p>
+  </details>
+  <details>
+    <summary>Lip-sync accuracy</summary>
+    <table>
+      <thead><tr><th>Animation</th><th>Windows at zero offset</th><th>Mean distance</th></tr></thead>
+      <tbody>
+        <tr><th>Original</th><td>3 of 4</td><td>10.73</td></tr>
+        <tr><th>Timed phonemes</th><td>4 of 4</td><td>10.62</td></tr>
+        <tr><th>UniTalker blend</th><td>4 of 4</td><td>9.91</td></tr>
+        <tr><th>HeadAudio replay</th><td>3 of 4</td><td>11.92</td></tr>
+      </tbody>
+    </table>
+    <p>SyncNet compared four nine-second windows from the same 41-second recording. Lower distance means a closer match at zero offset. UniTalker scored best on this take. Timing was calibrated on this recording, and the 40 ms measurement steps can miss smaller discrepancies.</p>
+    <p>In the long films, estimated lip timing stayed within 40 ms of the audio across five samples from the walkthrough and seven from the hour-long test.</p>
+    <button data-film="engines">Compare the three speech engines ↗</button>
+  </details>
+</div></section>

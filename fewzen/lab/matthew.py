@@ -9,6 +9,7 @@ import tempfile
 
 import numpy as np
 from voices import Kokoro, rate
+from phone_clock import MODEL, PhoneClock
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".fewzen-avatar" / "matthew"
@@ -102,16 +103,26 @@ def reference(data):
 
 
 class Matthew:
-    def __init__(self, language="en"):
+    def __init__(self, language="en", direct=False):
         self.language = language
         os.environ["HF_HUB_OFFLINE"] = "1"
         self.path, self.transcript = reference(DATA)
         self.digest = sha256(self.path.read_bytes()).hexdigest()
         self.model = None
         self.guide = None
+        self.clock = None
+        self.clock_version = "ctc-en-1" if direct and language == "en" and MODEL.is_file() else "guide"
 
     def speak(self, text, voice, speed, seed=DEFAULT_SEED):
         wave = self.say(text, speed, seed)
+        self.direct_timing = False
+        if self.clock_version == "ctc-en-1":
+            if self.clock is None:
+                self.clock = PhoneClock()
+            phones = self.clock.measure(wave)
+            if phones:
+                self.direct_timing = True
+                return wave, phones
         if self.guide is None:
             self.guide = Kokoro()
         template, phones = self.guide.speak(

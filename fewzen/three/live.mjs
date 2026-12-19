@@ -1,6 +1,11 @@
 import { planPerformance, perform } from './performance.mjs'
-import { browAccents, browPose, analyse, liveShape, liveTongue } from './speech.mjs'
+import { browAccents, browPose, analyse } from './speech.mjs'
+import { loadVisemes, detector, speechMotion } from './visemes.mjs'
 export function liveSpeech() {
+  let model
+  loadVisemes()
+    .then((m) => (model = m))
+    .catch((e) => console.warn('Using acoustic mouth fallback', e))
   let ctx,
     active = null,
     result = null
@@ -21,6 +26,7 @@ export function liveSpeech() {
     const job = {
       start,
       features: [],
+      detector: model ? detector(model) : null,
       audioStart: null,
       nodes: [],
       next: 0,
@@ -89,6 +95,7 @@ export function liveSpeech() {
           // each chunk independently so gaps never shift subsequent words.
           job.audioStart ??= when
           const offset = Math.round((when - job.audioStart) * 100)
+          job.detector?.push(pcm, when - job.audioStart)
           const cues = analyse(pcm, audio.sampleRate)
           for (let i = 0; i < cues.length; i++) job.features[offset + i] = cues[i]
           browAccents(job.features, (job.accents ??= []), offset)
@@ -112,6 +119,7 @@ export function liveSpeech() {
     if (j.done && ctx.currentTime >= j.next) {
       result = {
         firstMs: j.firstMs,
+        visemes: j.detector?.events.length ?? 0,
         underruns: j.gaps,
         frames: j.frames.length,
         fps: Math.round((1000 * j.frames.length) / j.frames.reduce((a, b) => a + b, 0)),
@@ -132,7 +140,7 @@ export function liveSpeech() {
       j.prev = now
     }
     const time = j.audioStart === null ? -1 : ctx.currentTime - j.audioStart - (ctx.outputLatency || 0)
-    const shape = liveShape(j.features, time)
+    const { shape, tongue, phone } = speechMotion(j.features, time, j.detector?.events)
     const brows = browPose(j.accents ?? [], time)
     const dt = Math.min(0.1, (now - (j.lastPose ?? now - 16)) / 1000)
     j.lastPose = now
@@ -140,10 +148,10 @@ export function liveSpeech() {
     const s = {
       shape,
       brows,
-      tongue: liveTongue(j.features, time, shape),
+      tongue,
       hinge: j.hinge,
       line: j.text,
-      phone: '',
+      phone,
       nod: brows.nod,
       think: 0,
       look: 0,

@@ -1,3 +1,4 @@
+import { dentalRig, refineLips } from './oral.mjs'
 import { strandGroom } from './groom.mjs'
 import { faceMuscles, muscleTargets, neckMuscles, neckOffset, muscleView } from './muscles.mjs'
 import { detailedSkin } from './skin.mjs'
@@ -13,7 +14,7 @@ const mix = (a, b, t) => a + (b - a) * t
 const lerp = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
 const v3 = (x, y, z) => [(x - 254) / 244, (422 - y) / 244, z / 244]
 const uv = (x, y) => [(x + 312) / 1122, 1 - (y + 180) / 1402]
-const shape = {
+export const shape = {
   jawOpen: (s) => s.shape[0],
   hinge: (s) => s.hinge ?? s.shape[0],
   roundOpen: (s) => s.shape[0] * s.shape[1],
@@ -22,6 +23,15 @@ const shape = {
   mouthStretch: (s) => s.shape[2],
   mouthBite: (s) => s.shape[3],
   mouthSmile: (s) => s.smile,
+  lipUpperLift: (s) =>
+    clamp((0.28 * s.shape[0] + 0.37 * s.shape[2] + 0.62 * s.shape[3] + 0.1 * s.smile) * (1 - s.shape[5])),
+  lipLowerDrop: (s) => s.shape[0] * (1 - s.shape[3]) * (1 - s.shape[5]),
+  lipRollUpper: (s) => clamp(0.51 * s.shape[5] + 0.32 * s.shape[1]),
+  lipRollLower: (s) => clamp(0.64 * s.shape[5] + 0.75 * s.shape[3]),
+  jawForward: (s) => s.jawForward ?? clamp(0.4 * s.shape[1] + 0.22 * (s.hinge || 0)),
+  jawSide: (s) => s.jawSide ?? 0.24 * (s.hinge || 0) * (s.motion?.side ?? 0),
+  cornerLeft: (s) => clamp(0.28 * s.shape[2] + 0.25 * s.smile + 0.16 * (s.motion?.side ?? 0)),
+  cornerRight: (s) => clamp(0.23 * s.shape[2] + 0.32 * s.smile - 0.16 * (s.motion?.side ?? 0)),
 }
 const upper = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308]
 const lower = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308]
@@ -240,7 +250,8 @@ export async function portrait() {
         l = points[lower[ix]]
       const arc = sin((PI * ix) / 10)
       // Both lip margins converge on exactly the same seam during a seal.
-      const opening = arc ** 0.83 * (0.14 + 38 * j + 6 * roundGap - 3 * b - 29 * roundGap * (1 - arc ** 2))
+      const opening =
+        arc ** 0.83 * (0.14 * (1 - seal) + 38 * j + 6 * roundGap - 3 * b - 29 * roundGap * (1 - arc ** 2))
       x += q * r * (1 - 2 * q * q)
       const margin =
         (a[1] + l[1]) / 2 + 11 * j * (1 - arc) - m * (1 + 6 * q * q) + r * (5 + 1.5 * q * q) - 3 * e * arc
@@ -253,6 +264,20 @@ export async function portrait() {
         3 * seal -
         (bottom ? 6 * j + 9 * b : 0)
     }
+    // Keep the pressure seam shared. Roll the outer tissue over it on
+    // contact and retract only the lower margin against the incisors for F/V.
+    const center = gauss(q, 0.84),
+      rim = inside ? 1 : gauss(points[i][1] - 571, 21) * lip
+    const roll = (1 - low) * (o.lipRollUpper || 0) + low * (o.lipRollLower || 0)
+    const liftLip = (1 - low) * (o.lipUpperLift || 0)
+    const drop = low * (o.lipLowerDrop || 0)
+    const corner = (q < 0 ? o.cornerLeft : o.cornerRight) || 0
+    y += rim * center * (3.2 * drop - 4 * liftLip + (inside ? 0 : (1 - 2 * low) * 2 * roll))
+    y -= corner * gauss(abs(q) - 0.94, 0.35) * lip * 3.3
+    z += rim * center * ((inside ? -2.6 : 2.1) * roll + 2.2 * drop + 1.4 * liftLip)
+    const travel = inside ? 0 : mandible * (1 - lip)
+    z += 4 * travel * (o.jawForward || 0)
+    x += 3.2 * travel * (o.jawSide || 0)
     // Move the forehead and brow ridge while keeping the orbital margins
     // fixed. The cornea and lids use those same landmarks.
     if (y < 378 && !eyeBoundary.has(i) && !oval.includes(i)) {
@@ -666,69 +691,28 @@ export async function portrait() {
   patch(
     skull,
     'Oral cavity',
-    50,
-    20,
+    80,
+    32,
     (u, v, o) => {
       const [top, bottom] = mouth(u, o)
       const p = lerp(top, bottom, v)
       const inset = ease(min(v, 1 - v) * 7) * ease(min(u, 1 - u) * 9)
-      p[2] = mix(p[2], 70, inset)
+      p[2] = mix(p[2], 65 + 8 * cos(2 * PI * u), inset)
       return [...p, 0, 0, 1 - 0.78 * inset]
     },
     shape,
     cavity,
   )
-  // Coordinates are in the open portrait. Keep the incisal edge stationary
-  // as the jaw rotates. The lips determine which teeth are visible.
-  const enamel = [
-    [185, 551, 555],
-    [193, 549, 557],
-    [201, 548, 556],
-    [208, 546, 558],
-    [218, 545, 559],
-    [222, 545, 558],
-    [228, 545, 563],
-    [248, 546, 564],
-    [250, 546, 563],
-    [254, 546, 564],
-    [275, 545, 563],
-    [278, 545, 559],
-    [294, 546, 558],
-    [298, 548, 557],
-    [310, 550, 557],
-    [315, 551, 555],
-  ]
-  patch(
-    skull,
-    'Upper dental arch',
-    90,
-    10,
-    (u, v) => {
-      const [tx, start, end] = line(enamel, u)
-      const dx = (tx - 250) * 0.84
-      const depth = 137 - 0.0086 * dx * dx + 1.4 * sin(PI * v)
-      const y = 577 + (end - 564) * 0.87 - (1 - v) * 23 - 0.36 * Math.cos((tx - 250) * 0.243)
-      return [
-        247 + dx,
-        y,
-        depth,
-        tx,
-        mix(start + 0.7, end + 0.5, v),
-        (0.27 + 0.61 * sin(PI * u)) * (0.6 + 0.4 * ease(v * 2)),
-      ]
-    },
-    {},
-    insideMouth,
-  )
+  dentalRig({ skull, add, patch, material, controls, hinge: shape.hinge })
   // Rounded cross sections run from the tongue root to the tip. The pulp
   // rolls underneath the blade and the midline groove fades near the apex.
   const tongueMat = insideMouth.clone()
-  tongueMat.roughness = 0.76
+  tongueMat.roughness = 0.59
   patch(
     skull,
     'Tongue',
-    64,
-    44,
+    88,
+    58,
     (u, v, o) => {
       const theta = 2 * PI * u
       const q = sin(theta),
@@ -749,9 +733,10 @@ export async function portrait() {
         3.5 * gauss(v - 0.38, 0.28) -
         thickness * dorsal +
         1.4 * groove +
+        0.23 * sin(29 * theta) * sin(78 * v) * cap * max(0, dorsal) +
         (o.hinge || 0) * (8 + 6 * v) -
-        (o.tongueUp || 0) * blade * 17 -
-        (o.tongueForward || 0) * blade * 4.1 -
+        (o.tongueUp || 0) * blade * 16.2 -
+        (o.tongueForward || 0) * blade * 3.2 -
         (o.tongueDorsum || 0) * gauss(v - 0.43, 0.26) * 10 +
         (o.tongueGroove || 0) * groove * 4
       const z =
@@ -777,27 +762,6 @@ export async function portrait() {
     },
     tongueMat,
     true,
-  )
-  patch(
-    skull,
-    'Lower dental arch',
-    64,
-    5,
-    (u, v, o) => {
-      const [tx, start, end] = line(enamel, u)
-      const dx = (tx - 250) * 0.7,
-        j = o.hinge || 0
-      return [
-        247 + dx,
-        582 + 22 * j + 10 * v + 0.001 * dx * dx,
-        130 - 0.008 * dx * dx - 13 * j,
-        tx,
-        mix(end - 0.5, start + 0.8, v),
-        0.34,
-      ]
-    },
-    { hinge: shape.hinge },
-    insideMouth,
   )
   // Sections of the temporal bone and hair volume, continuing around the back of the skull.
   const rimChannels = {
@@ -935,6 +899,7 @@ export async function portrait() {
   )
   facialMesh.material.map.colorSpace = T.SRGBColorSpace
   facialMesh.material.map.anisotropy = 8
+  refineLips(facialMesh, coords)
   const chart = document.createElement('canvas')
   chart.width = 2160
   chart.height = 420

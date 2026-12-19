@@ -3,7 +3,8 @@ import { planPerformance, inflections, perform } from './performance.mjs'
 import { liveSpeech } from './live.mjs'
 import * as T from 'three'
 import { portrait } from './portrait.mjs'
-import { timeline, analyse } from './speech.mjs'
+import { loadVisemes, detector, speechMotion, neuralMotion } from './visemes.mjs'
+import { timeline, analyse, articulation, pose as phoneme } from './speech.mjs'
 const $ = (id) => document.getElementById(id)
 const renderer = new T.WebGLRenderer({
   canvas: $('view'),
@@ -101,10 +102,28 @@ async function load() {
   const decoded = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(bytes)
   const samples = decoded.getChannelData(0)
   const features = analyse(samples, decoded.sampleRate)
+  $('neural').disabled = !take.neural
+  $('speechMode').value = 'timed'
+  const neural = take.neural ? await fetch(base + 'unitalker.json').then((r) => r.json()) : null
+  let head
+  $('speechMode').onchange = async () => {
+    if ($('speechMode').value !== 'head' || head) return
+    const model = await loadVisemes()
+    head = detector(model)
+    head.push(samples)
+  }
   const pose = timeline(lines, features)
   const plan = planPerformance(lines, decoded.duration, take.performance)
   const accents = inflections(samples, features, 0)
-  at = (t) => perform(pose(t + 2 / 30), t, plan, accents)
+  at = (t) => {
+    const s = perform(pose(t + 2 / 30), t, plan, accents)
+    if ($('speechMode').value === 'neural' && neural) return neuralMotion(s, neural, t)
+    if ($('speechMode').value === 'head' && head) {
+      const m = speechMotion(features, t, head.events)
+      return { ...s, ...m, hinge: m.shape[0] }
+    }
+    return s
+  }
   if (take.video) video.src = base + 'presenter.mp4'
   audio.src = base + 'narration.wav'
   mode(!take.video)
@@ -209,6 +228,16 @@ function frame(now) {
       if (u === 1) transition = null
     }
   }
+  const held = $('hold').value
+  if (held && !live.playing) {
+    const shape = phoneme(held)
+    Object.assign(s, {
+      phone: held,
+      shape,
+      hinge: shape[0],
+      tongue: articulation(shape, +(held === 'θ'), 0, +(held === 's')),
+    })
+  }
   lastPose = { smile: s.smile, think: s.think, cheek: s.cheek ?? s.smile }
   orbit(+$('orbit').value)
   // The preview control affects only the lids. Preserve the playback clock
@@ -222,7 +251,10 @@ function frame(now) {
     !action && !live.playing && t > 0 && !audio.ended ? t : now / 1000,
     (+$('turn').value * Math.PI) / 180,
   )
+  const close = $('mouthZoom').getAttribute('aria-pressed') === 'true'
+  if (close) camera.setViewOffset(1920, 1080, 616, 424, 688, 387)
   renderer.render(scene, camera)
+  if (close) camera.clearViewOffset()
   if (!solo && !audio.paused) {
     const diff = Math.abs(video.currentTime - t)
     if (bench) bench.drift.push(diff)
@@ -276,7 +308,21 @@ $('reset').onclick = () => {
   $('orbit').value = 0
   $('orbit').oninput()
 }
+$('mouthZoom').onclick = () => {
+  mode(true)
+  $('mouthZoom').setAttribute('aria-pressed', $('mouthZoom').getAttribute('aria-pressed') !== 'true')
+}
+$('speed').onchange = () => {
+  audio.playbackRate = video.playbackRate = +$('speed').value
+}
+$('hold').onchange = () => {
+  if ($('hold').value) {
+    stop()
+    mode(true)
+  }
+}
 $('play').onclick = () => {
+  $('hold').value = ''
   clear()
   if (audio.paused) play()
   else stop()
@@ -361,10 +407,17 @@ $('take').onchange = () => {
 if (offline) renderer.render(scene, camera)
 else {
   if (!takes.length) throw Error('No Matthew recordings. Create an audio job first.')
+  if (location.hash === '#mouth') {
+    const ix = takes.findIndex((t) => t.id === 'mouth-study')
+    if (ix >= 0) $('take').selectedIndex = ix
+    renderer.setSize(1920, 1080, false)
+    $('mouthZoom').setAttribute('aria-pressed', true)
+  }
   await load()
   requestAnimationFrame(frame)
 }
 async function speak(text) {
+  $('hold').value = ''
   clear()
   stop()
   mode(true)

@@ -185,3 +185,8 @@ node_modules/
 /Relaxed natural portrait in warm daylight-2.png
 
 /morematthew/
+
+# Local post-production exports and downloaded HeadAudio weights
+/outputs/
+/fewzen/three/headaudio/*.bin
+/fewzen/three/headaudio/*.bin.part
