@@ -1,0 +1,32 @@
+# Matthew V3 experiments
+
+## Local WebRTC test
+
+Run `node fewzen/v3/live.mjs` from the workspace root with Node 25, the existing Matthew 3D lab assets, Chrome and the dependencies in fewzen/three. Open [Matthew Live](http://127.0.0.1:8793/live). The LAN generation queue is independent.
+
+- **Local audio test** plays the private performance-v2 narration through two browser peers without an API key or microphone. The renderer taps incoming audio before a 120 ms delay for phoneme detection.
+- **Start conversation** uses the selected [OpenAI WebRTC API](https://developers.openai.com/api/docs/guides/voice-webrtc). The server reads OPENAI_API_KEY from its environment or the ignored root .env on each connection. Use a project with active API billing. Accept microphone access only when ready for a paid session. The server exchanges audio-only SDP. The browser sends the microphone to OpenAI, receives generated speech and renders Matthew locally. The camera and avatar video stay local. This uses a provider voice. No Fewzen tools, meeting bot or voice clone are attached.
+- **Mute mic** silences input. **End** disconnects. GPT-Live requests graceful closure and waits up to five seconds for acknowledgment.
+
+Run `node --test fewzen/v3/live.test.mjs fewzen/three/test.mjs` for the server and rig tests. Run `node fewzen/v3/smoke.mjs` for a keyless Chrome loopback that sends canvas video at 30 fps to a second local peer. First-frame timing begins after asset loading. Decoded frame rate and WebRTC drops/freezes measure local transport. They cannot establish cloud latency, interruptibility or meeting quality.
+
+## Offline experiment
+
+Requires the local Business source, the prepared FlashHead Mac environment and pinned weights, neural lab, SyncNet and the existing 11.4 second performance-v2 take. Run from the repository root. Use a fresh output folder under queue-review to keep old runs.
+
+```sh
+umask 077
+base=.fewzen-avatar/three-test/queue-review
+d="$base/matthew-v3"
+mkdir -p "$d"
+cp "$base/performance-v2/"{narration.wav,timing.json} "$d/"
+ffmpeg -v error -y -i .fewzen-avatar/lab/business-source.png -vf crop=576:576:224:0 -frames:v 1 "$d/reference.png"
+export HF_HUB_OFFLINE=1 TORCH_FORCE_WEIGHTS_ONLY_LOAD=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+.fewzen-avatar/flash-env/bin/python fewzen/v3/diffusion.py "$d"
+.fewzen-avatar/env/bin/python fewzen/v3/portrait.py "$d" detail
+.fewzen-avatar/env/bin/python fewzen/v3/portrait.py "$d" hybrid
+.fewzen-avatar/env/bin/python fewzen/v3/compare.py "$d"
+open "$d/review.html"
+```
+
+FlashHead Pro generates a whole square shot. Hybrid uses that shot as motion input, extracts per-frame 3D landmarks and relative expression changes, and resamples those controls before neural rendering. It does not train a new avatar. The 3D baseline uses its existing textures and clothing. Visual identity and acting should be judged separately from sync. metrics.json reports SyncNet offsets at 40 ms steps plus a positive 200 ms control. The grid crops each clip for display. Files stay under the ignored media directory.

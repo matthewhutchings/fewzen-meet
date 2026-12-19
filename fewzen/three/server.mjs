@@ -16,7 +16,7 @@ const types = {
   '.wav': 'audio/wav',
   '.png': 'image/png',
 }
-export async function start(port = 8792, frames = null) {
+export async function start(port = 8792, frames = null, extension = null) {
   const speech = speaker(local)
   const files = new Map()
   for (const f of [
@@ -105,6 +105,7 @@ export async function start(port = 8792, frames = null) {
     res.setHeader('X-Frame-Options', 'DENY')
     try {
       const path = new URL(req.url, 'http://' + host).pathname
+      if (extension && (await extension(req, res, path, host))) return
       if (
         frames?.receive &&
         path === frames.path &&

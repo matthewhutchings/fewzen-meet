@@ -1,0 +1,282 @@
+import * as T from 'three'
+import { portrait } from './portrait.mjs'
+import { perform, planPerformance } from './performance.mjs'
+import { analyse, browAccents, browPose } from './speech.mjs'
+import { detector, loadVisemes, speechMotion } from './visemes.mjs'
+
+const $ = (id) => document.getElementById(id)
+const renderer = new T.WebGLRenderer({
+  canvas: $('view'),
+  antialias: true,
+  powerPreference: 'high-performance',
+})
+renderer.setSize(1920, 1080, false)
+const scene = new T.Scene()
+const camera = new T.OrthographicCamera(-3.83, 3.83, 2.155, -2.155, 0.01, 50)
+camera.position.set(0, -0.31, 8.96)
+camera.lookAt(0, -0.31, 0)
+const [person, model, room, config] = await Promise.all([
+  portrait(),
+  loadVisemes(),
+  new T.TextureLoader().loadAsync('/room.png'),
+  fetch('/live/status').then((r) => r.json()),
+])
+room.colorSpace = T.SRGBColorSpace
+scene.background = room
+scene.add(person.root, new T.HemisphereLight(0xfffafa, 0xfff6ef, 2.94))
+for (const [x, y, z, color, power] of [
+  [-4, 5, 4, 0xfff6ec, 0.32],
+  [3, 1, 2, 0xeaf2ff, 0.21],
+  [2, 3, -4, 0xffedd5, 0.36],
+]) {
+  const light = new T.DirectionalLight(color, power)
+  light.position.set(x, y, z)
+  scene.add(light)
+}
+const delay = 0.12
+let active = null,
+  hinge = 0,
+  last = 0,
+  tick = 0,
+  frames = 0
+const plan = planPerformance([], 180, { seed: 112 })
+function draw(now) {
+  const job = active
+  const t = job?.start == null ? 0 : job.ctx.currentTime - job.start - delay - (job.ctx.outputLatency || 0)
+  const { shape, phone, tongue } = speechMotion(job?.features || [], t, job?.mouth.events)
+  const beats = job?.beats || []
+  const brows = browPose(beats, t)
+  hinge += (shape[0] - hinge) * (1 - Math.exp(-Math.min(0.1, (now - last) / 1000) / 0.044))
+  last = now
+  const time = (now / 1000) % 180
+  const state = perform(
+    { shape, phone, tongue, hinge, brows, smile: 0, look: 0, think: 0, nod: brows.nod },
+    time,
+    plan,
+    beats.map((b) => ({ at: time - t + b.hop / 100, weight: b.strength, rise: 0 })),
+  )
+  person.update(state, now / 1000)
+  renderer.render(scene, camera)
+  if (job && job.first != null) {
+    job.count++
+    job.maxJaw = Math.max(job.maxJaw, shape[0])
+    if (!job.frameStart) job.frameStart = now
+    job.frameEnd = now
+  }
+  frames++
+  if (now - tick >= 1000) {
+    $('fps').textContent = '1920 × 1080 · ' + Math.round((1000 * frames) / (now - tick)) + ' fps'
+    frames = 0
+    tick = now
+  }
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+function ui(state, note = '') {
+  $('state').textContent = state
+  $('status').textContent = note
+  $('start').disabled = !!active || !config.enabled
+  $('demo').disabled = $('model').disabled = !!active
+  $('stop').hidden = !active
+  $('mute').hidden = !active?.mic
+}
+ui(
+  'Ready',
+  config.enabled ? 'Choose a model or run the local test.' : 'Set OPENAI_API_KEY in .env and reload.',
+)
+function receive(job, track) {
+  const ctx = job.ctx
+  const stream = new MediaStream([track])
+  // Chrome needs an attached media element to pull decoded remote WebRTC audio.
+  const pull = new Audio()
+  pull.muted = true
+  pull.srcObject = stream
+  pull.play().catch(() => {})
+  const source = ctx.createMediaStreamSource(stream)
+  const tap = new AudioWorkletNode(ctx, 'matthew-tap', { outputChannelCount: [1] })
+  const wait = ctx.createDelay(1)
+  wait.delayTime.value = delay
+  source.connect(tap).connect(wait).connect(ctx.destination)
+  job.audio = { stream, source, tap, wait, pull }
+  tap.onprocessorerror = () => finish(job, 'Audio analysis failed')
+  tap.port.onmessage = ({ data: { pcm, at } }) => {
+    if (job !== active) return
+    job.start ??= at
+    const offset = at - job.start
+    job.mouth.push(pcm, offset)
+    const features = analyse(pcm, ctx.sampleRate)
+    const hop = Math.round(offset * 100)
+    for (let i = 0; i < features.length; i++) job.features[hop + i] = features[i]
+    browAccents(job.features, job.beats, hop)
+    if (job.first == null && features.some((f) => f.level > 0.15)) {
+      job.first = performance.now()
+      $('status').textContent = 'Receiving speech · 120 ms animation buffer'
+    }
+    // Discard old events and features without shifting the detector's audio clock.
+    if (hop > 1200) {
+      job.features.splice(0, 600)
+      job.start += 6
+      job.beats = job.beats.filter((b) => b.hop > 600)
+      for (const b of job.beats) b.hop -= 600
+      const events = job.mouth.events
+      while (events.length && events[0].t < 6) events.shift()
+      for (const e of events) e.t -= 6
+    }
+  }
+}
+function finish(job, message = 'Ended') {
+  if (active !== job) return
+  active = null
+  clearTimeout(job.timeout)
+  clearTimeout(job.end)
+  job.abort.abort()
+  job.mic?.getTracks().forEach((t) => t.stop())
+  job.peer.close()
+  job.other?.close()
+  if (job.audio) job.audio.pull.srcObject = null
+  job.ctx.close()
+  const fps = Math.round(((job.count - 1) * 1000) / (job.frameEnd - job.frameStart))
+  $('mute').textContent = 'Mute mic'
+  ui(
+    message,
+    job.count > 1
+      ? fps +
+          ' fps during playback · ' +
+          job.mouth.events.length +
+          ' recent viseme events · peak jaw ' +
+          job.maxJaw.toFixed(2)
+      : '',
+  )
+}
+function end() {
+  const job = active
+  if (!job || job.closing) return
+  job.closing = true
+  if (job.mic) for (const track of job.mic.getTracks()) track.enabled = false
+  if (job.live && job.dc?.readyState === 'open') {
+    ui('Ending…')
+    job.dc.send(JSON.stringify({ type: 'session.close' }))
+    job.end = setTimeout(() => finish(job, 'Disconnected · final usage unconfirmed'), 5000)
+  } else finish(job)
+}
+$('stop').onclick = end
+window.addEventListener('pagehide', () => {
+  end()
+  if (active) finish(active)
+})
+$('mute').onclick = () => {
+  const mic = active?.mic?.getAudioTracks()[0]
+  if (mic) {
+    mic.enabled = !mic.enabled
+    $('mute').textContent = mic.enabled ? 'Mute mic' : 'Unmute mic'
+  }
+}
+async function describe(peer) {
+  await peer.setLocalDescription()
+  if (peer.iceGatheringState !== 'complete')
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('Network setup timed out')), 6000)
+      peer.onicegatheringstatechange = () => {
+        if (peer.iceGatheringState === 'complete') {
+          clearTimeout(timeout)
+          resolve()
+        }
+      }
+    })
+  return peer.localDescription
+}
+async function loopback(job) {
+  const { ctx, peer } = job
+  const sample = await fetch('/sample.wav').then((r) => {
+    if (!r.ok) throw Error('Missing local recording')
+    return r.arrayBuffer()
+  })
+  const clip = ctx.createBufferSource()
+  clip.buffer = await ctx.decodeAudioData(sample)
+  if (active !== job) return
+  const out = ctx.createMediaStreamDestination()
+  clip.connect(out)
+  const other = (job.other = new RTCPeerConnection())
+  other.addTrack(out.stream.getAudioTracks()[0], out.stream)
+  peer.addTransceiver('audio', { direction: 'recvonly' })
+  await other.setRemoteDescription(await describe(peer))
+  await peer.setRemoteDescription(await describe(other))
+  peer.onconnectionstatechange = () => {
+    if (active !== job || peer.connectionState !== 'connected' || job.started) return
+    job.started = true
+    clearTimeout(job.timeout)
+    ui('Local WebRTC test')
+    clip.onended = () => {
+      job.end = setTimeout(() => finish(job, 'Local test complete'), 450)
+    }
+    clip.start(ctx.currentTime + 0.3)
+  }
+  peer.onconnectionstatechange()
+}
+async function connect(demo) {
+  if (active) return
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
+  const peer = new RTCPeerConnection()
+  const job = (active = {
+    ctx,
+    peer,
+    abort: new AbortController(),
+    mouth: detector(model, ctx.sampleRate),
+    features: [],
+    beats: [],
+    maxJaw: 0,
+    count: 0,
+    live: !demo && $('model').value === 'session',
+  })
+  ui('Connecting…')
+  job.timeout = setTimeout(() => finish(job, 'Connection timed out'), 35000)
+  peer.ontrack = (e) => {
+    if (active === job) receive(job, e.track)
+  }
+  peer.addEventListener('connectionstatechange', () => {
+    if (peer.connectionState === 'failed') finish(job, 'Connection failed')
+  })
+  try {
+    await ctx.resume()
+    await ctx.audioWorklet.addModule('/tap.mjs')
+    if (active !== job) return
+    if (demo) return await loopback(job)
+    const mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: false,
+    })
+    if (active !== job) {
+      mic.getTracks().forEach((t) => t.stop())
+      return
+    }
+    job.mic = mic
+    peer.addTrack(mic.getAudioTracks()[0], mic)
+    ui('Connecting to OpenAI…')
+    const dc = (job.dc = peer.createDataChannel('oai-events'))
+    dc.onclose = () => finish(job, 'Disconnected')
+    dc.onmessage = ({ data }) => {
+      if (active !== job) return
+      const e = JSON.parse(data)
+      if (e.type === 'session.closed') return finish(job)
+      if (e.type === 'error') return finish(job, 'OpenAI session error')
+      if (e.type === 'session.started' || e.type === 'session.created') {
+        clearTimeout(job.timeout)
+        ui('Connected', 'Speak to Matthew. Use End to close the paid session.')
+      }
+    }
+    const offer = await describe(peer)
+    const response = await fetch('/live/' + $('model').value, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: offer.sdp,
+      signal: job.abort.signal,
+    })
+    const sdp = await response.text()
+    if (!response.ok) throw Error(sdp)
+    await peer.setRemoteDescription({ type: 'answer', sdp })
+  } catch (e) {
+    finish(job, e.name === 'NotAllowedError' ? 'Microphone access declined' : e.message)
+  }
+}
+$('demo').onclick = () => connect(true)
+$('start').onclick = () => connect(false)

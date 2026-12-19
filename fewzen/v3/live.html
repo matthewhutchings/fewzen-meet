@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Matthew Live · Fewzen</title>
+  <script type="importmap">
+    { "imports": { "three": "/three.module.js" } }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #0c1717;
+      color: #f2f4ee;
+      font: 16px/1.5 system-ui;
+      margin: 0 auto;
+      padding: 24px 4vw;
+      max-width: 1200px;
+    }
+    header,
+    nav,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: 24px;
+      letter-spacing: -0.8px;
+      margin: 0;
+    }
+    small,
+    p,
+    output {
+      color: #adc1b9;
+      font-size: 14px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16/9;
+      border-radius: 18px;
+      background: #192523;
+    }
+    button,
+    select {
+      font: 600 15px system-ui;
+      border-radius: 24px;
+      padding: 12px 20px;
+      background: #203331;
+      color: inherit;
+      border: 1px solid #40504d;
+      cursor: pointer;
+    }
+    button:disabled,
+    select:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    #start {
+      background: #d0fa9d;
+      color: #132319;
+    }
+    #stop {
+      background: #72352d;
+    }
+    #state {
+      padding: 8px 14px;
+      background: #203331;
+      border-radius: 30px;
+    }
+    nav {
+      justify-content: flex-start;
+      margin: 18px 0;
+    }
+    #fps {
+      font-variant-numeric: tabular-nums;
+    }
+    p {
+      max-width: 82ch;
+    }
+    output {
+      display: block;
+      min-height: 24px;
+    }
+    strong {
+      color: #d0fa9d;
+    }
+  </style>
+  <header>
+    <h1>Matthew <strong>Live</strong></h1>
+    <span id="state" role="status">Loading 3D model…</span>
+  </header>
+  <canvas id="view" width="1920" height="1080"></canvas>
+  <nav>
+    <select aria-label="OpenAI model" id="model">
+      <option value="session">GPT-Live 1.2</option>
+      <option value="realtime">GPT-Realtime 2.1</option>
+    </select>
+    <button id="start" disabled>Start conversation</button><button id="mute" hidden>Mute mic</button
+    ><button id="stop" hidden>End</button><button id="demo" disabled>Local audio test</button>
+  </nav>
+  <footer><output id="status"></output><small id="fps">1920 × 1080</small></footer>
+  <p>
+    Starting a conversation sends microphone audio to OpenAI and uses paid API time. Matthew’s face renders on
+    this Mac. Replies use an AI voice. The local test plays a recording over a browser loopback without a
+    microphone or API call.
+  </p>
+  <script type="module" src="/call.mjs"></script>
+</html>

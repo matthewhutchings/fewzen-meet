@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Matthew · Four local renders</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1200px;
+      color: #e4eee8;
+      background: #0c1717;
+      font: 16px/1.5 system-ui;
+      padding: 26px 4%;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+      gap: 32px;
+    }
+    h1 {
+      letter-spacing: -1px;
+      margin: 4px 0 24px;
+    }
+    small,
+    a {
+      color: #cef6a3;
+    }
+    video {
+      width: 100%;
+      display: block;
+      border-radius: 12px;
+    }
+    section {
+      position: relative;
+    }
+    span {
+      position: absolute;
+      pointer-events: none;
+      left: 2%;
+      top: 2%;
+      font: bold 13px system-ui;
+      background: #0c1717dc;
+      padding: 5px 10px;
+      border-radius: 22px;
+    }
+    span:nth-of-type(even) {
+      left: 52%;
+    }
+    span:nth-of-type(n + 3) {
+      top: 52%;
+    }
+    p {
+      color: #bacac3;
+      margin: 4px 0 20px;
+    }
+    button {
+      cursor: pointer;
+      border: 0;
+      background: #cef6a3;
+      border-radius: 25px;
+      padding: 10px 16px;
+      margin: 12px 6px 0 0;
+      font: 600 14px system-ui;
+    }
+    @media (max-width: 800px) {
+      main {
+        display: block;
+      }
+      aside {
+        margin-top: 20px;
+      }
+    }
+  </style>
+  <small>FEWZEN &nbsp; / &nbsp; MATTHEW V3</small>
+  <h1>One take, four ways to animate it</h1>
+  <main>
+    <div>
+      <section>
+        <video src="comparison.mp4" controls playsinline loop></video><span>3D</span><span>Detail</span
+        ><span>Diffusion</span><span>Hybrid</span>
+      </section>
+      <button id="jump">Last two questions</button><button id="speed">Half speed</button
+      ><button id="mute">Mute</button>
+    </div>
+    <aside>
+      <a href="../performance-v2/after.mp4">3D · 1080p30</a>
+      <p>The current rig uses separate portrait references. Watch the eyes when the questions change.</p>
+      <a href="detail.mp4">Detail · 1080p30</a>
+      <p>Neural rendering with the local speech model and mouth correction.</p>
+      <a href="diffusion.mp4">Diffusion · 384 × 384 at 25 fps</a>
+      <p>
+        FlashHead Pro generates the entire square. Check the shoulders, lip colour and changes in likeness.
+      </p>
+      <a href="hybrid.mp4">Hybrid · 1080p30</a>
+      <p>
+        LivePortrait transfers motion from the diffusion result to the original Business portrait. The torso
+        is approximate.
+      </p>
+      <p>
+        The grid uses one audio track. The 25 fps view repeats frames for display. SyncNet estimated a 40 ms
+        lead for the bottom pair and zero overall offset for the top pair. These are local renders.
+      </p>
+      <a href="http://127.0.0.1:8793/live">Open Matthew Live ↗</a>
+    </aside>
+  </main>
+  <script>
+    const v = document.querySelector('video')
+    document.getElementById('jump').onclick = () => {
+      v.currentTime = 7.7
+      v.play()
+    }
+    document.getElementById('speed').onclick = (e) => {
+      v.playbackRate = v.playbackRate === 1 ? 0.5 : 1
+      e.target.textContent = v.playbackRate === 1 ? 'Half speed' : 'Normal speed'
+    }
+    document.getElementById('mute').onclick = (e) => {
+      v.muted = !v.muted
+      e.target.textContent = v.muted ? 'Unmute' : 'Mute'
+    }
+  </script>
+</html>
