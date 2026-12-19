@@ -92,6 +92,39 @@
     strong {
       color: #d0fa9d;
     }
+    details,
+    dialog {
+      background: #192a29;
+      padding: 12px 18px;
+      border: 1px solid #40504d;
+      border-radius: 16px;
+      margin-top: 16px;
+    }
+    dialog {
+      margin: auto;
+      color: inherit;
+      max-width: min(620px, 94vw);
+    }
+    dialog::backdrop {
+      background: #0009;
+    }
+    summary {
+      cursor: pointer;
+    }
+    #activity {
+      color: #d0fa9d;
+      margin-left: 12px;
+    }
+    #catalogue,
+    pre {
+      max-height: 34vh;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #catalogue {
+      font-size: 14px;
+    }
   </style>
   <header>
     <h1>Matthew <strong>Live</strong></h1>
@@ -99,18 +132,40 @@
   </header>
   <canvas id="view" width="1920" height="1080"></canvas>
   <nav>
-    <select aria-label="OpenAI model" id="model">
-      <option value="session">GPT-Live 1.2</option>
-      <option value="realtime">GPT-Realtime 2.1</option>
+    <select aria-label="Voice and model" id="model">
+      <option value="session">Cedar · GPT-Live 1.2</option>
+      <option value="realtime">Cedar · GPT-Realtime 2.1</option>
+      <option value="matthew">Matthew · Local voice + GPT-Realtime</option>
     </select>
     <button id="start" disabled>Start conversation</button><button id="mute" hidden>Mute mic</button
     ><button id="stop" hidden>End</button><button id="demo" disabled>Local audio test</button>
   </nav>
+  <div>
+    <label><input id="mcp" type="checkbox" /> Connect Fewzen MCP</label
+    ><small id="activity" role="status"></small>
+  </div>
+  <details>
+    <summary id="toolCount">Fewzen tools</summary>
+    <p>
+      When connected, requested workspace data is shared with OpenAI and may be spoken aloud. Review changes
+      here before they run.
+    </p>
+    <div id="catalogue">Tools are discovered when the call starts.</div>
+  </details>
+  <dialog id="permission">
+    <form method="dialog">
+      <h2>Allow this Fewzen action?</h2>
+      <strong id="operation"></strong>
+      <pre id="arguments"></pre>
+      <button value="deny" autofocus>Decline</button> <button value="approve">Approve once</button>
+    </form>
+  </dialog>
   <footer><output id="status"></output><small id="fps">1920 × 1080</small></footer>
   <p>
     Starting a conversation sends microphone audio to OpenAI and uses paid API time. Matthew’s face renders on
-    this Mac. Replies use an AI voice. The local test plays a recording over a browser loopback without a
-    microphone or API call.
+    this Mac. Cedar uses OpenAI speech. Matthew synthesises replies locally in your AI voice and can take
+    longer to respond. The local test plays a recording over a browser loopback without a microphone or API
+    call.
   </p>
   <script type="module" src="/call.mjs"></script>
 </html>

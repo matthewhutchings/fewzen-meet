@@ -2,6 +2,8 @@
 import { readFile, lstat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
+import { discover, tools, instructions as guidance } from './fewzen.mjs'
+import { randomUUID } from 'node:crypto'
 import { start } from '../three/server.mjs'
 
 const config = new URL('../../.env', import.meta.url)
@@ -11,19 +13,30 @@ const sample = new URL(
 )
 const assets = new Map([
   ['/live', ['text/html; charset=utf-8', new URL('./live.html', import.meta.url)]],
+  ['/actions.mjs', ['text/javascript', new URL('./actions.mjs', import.meta.url)]],
   ['/call.mjs', ['text/javascript', new URL('./call.mjs', import.meta.url)]],
   ['/tap.mjs', ['text/javascript', new URL('./tap.mjs', import.meta.url)]],
   ['/sample.wav', ['audio/wav', sample]],
 ])
 
-async function apiKey() {
-  if (process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY
+async function credential(name) {
+  if (process.env[name]) return process.env[name]
   const stat = await lstat(config).catch(() => null)
   if (!stat?.isFile() || stat.uid !== process.getuid()) return
-  return parseEnv(await readFile(config, 'utf8')).OPENAI_API_KEY
+  return parseEnv(await readFile(config, 'utf8'))[name]
 }
 
-export function routes(key = apiKey, request = fetch) {
+export function routes(
+  key = () => credential('OPENAI_API_KEY'),
+  request = fetch,
+  mcpKey = () => credential('FEWZEN_MCP_KEY'),
+  connect = discover,
+) {
+  const connections = new Map()
+  const expire = setInterval(() => {
+    for (const [id, c] of connections) if (c.until < Date.now()) connections.delete(id)
+  }, 60000)
+  expire.unref()
   let pending = false
   return async (req, res, path, host) => {
     function send(status, value, type = 'text/plain') {
@@ -36,8 +49,49 @@ export function routes(key = apiKey, request = fetch) {
       return send(200, await readFile(file), type)
     }
     if (path === '/live/status' && req.method === 'GET')
-      return send(200, JSON.stringify({ enabled: !!(await key()) }), 'application/json')
-    if (!['/live/session', '/live/realtime'].includes(path)) return false
+      return send(
+        200,
+        JSON.stringify({ enabled: !!(await key()), fewzen: !!(await mcpKey()) }),
+        'application/json',
+      )
+    if (path.startsWith('/fewzen/')) {
+      if (
+        req.method !== 'POST' ||
+        req.headers.origin !== 'http://' + host ||
+        req.headers['content-type'] !== 'application/json'
+      )
+        return send(403, 'Local requests only')
+      const json = (value) => send(200, JSON.stringify(value), 'application/json')
+      let raw = ''
+      req.setEncoding('utf8')
+      for await (const chunk of req) {
+        raw += chunk
+        if (raw.length > 100000) return send(413, 'Request too large')
+      }
+      try {
+        const p = JSON.parse(raw)
+        const secret = await mcpKey()
+        if (!secret) return send(503, 'Set FEWZEN_MCP_KEY in .env')
+        if (path === '/fewzen/connect') {
+          const api = await connect(secret)
+          const id = randomUUID()
+          connections.set(id, { api, secret, until: Date.now() + 3600000 })
+          return json({ id, names: api.names })
+        }
+        const c = connections.get(p.id)
+        if (!c || c.secret !== secret || c.until < Date.now()) return send(403, 'Reconnect to Fewzen')
+        if (path === '/fewzen/close') {
+          connections.delete(p.id)
+          return json({ closed: true })
+        }
+        if (path === '/fewzen/invoke') return json(await c.api.invoke(p.method, p.params))
+        if (path === '/fewzen/decide') return json(await c.api.decide(p.approval, p.approve))
+        return send(404, 'Unknown route')
+      } catch {
+        return send(502, 'Fewzen request failed. Check permissions and current state before retrying.')
+      }
+    }
+    if (!['/live/session', '/live/realtime', '/live/matthew'].includes(path)) return false
     if (req.method !== 'POST' || req.headers.origin !== 'http://' + host)
       return send(403, 'Local requests only')
     if (req.headers['content-type'] !== 'application/sdp') return send(415, 'Expected SDP')
@@ -56,18 +110,49 @@ export function routes(key = apiKey, request = fetch) {
       return send(400, 'Expected an audio call')
     const secret = await key()
     if (!secret) return send(503, 'Configure OPENAI_API_KEY on the Mac first.')
+    const token = req.headers['x-fewzen-session']
+    const link = connections.get(token)
+    if (token && (!link || link.until < Date.now() || link.secret !== (await mcpKey())))
+      return send(403, 'Reconnect to Fewzen')
     if (pending) return send(409, 'Connection in progress')
     pending = true
     try {
       const headers = { Authorization: 'Bearer ' + secret }
+      const intro =
+        'You are Matthew, an AI voice demo for Fewzen. Speak conversationally in British English. Keep answers brief and let the caller interrupt.'
+      const rules = link
+        ? guidance +
+          ' The server guide is available via get_workspace_guide. Use fewzen_find for schemas. Available names: ' +
+          link.api.names.join(', ')
+        : ''
       const instructions =
-        'You are Matthew, an AI voice demo for Fewzen. Speak conversationally in British English. Keep answers brief and let the caller interrupt. You have no access to private records or external tools.'
+        intro +
+        (link
+          ? ' Delegate every Fewzen data or tool request to your backend. Use tools for current facts and never claim an unconfirmed action.'
+          : ' You have no access to private records or external tools.')
       const live = path === '/live/session'
       let body
       if (live) {
         headers['Content-Type'] = 'application/json'
         body = JSON.stringify({
-          session: { model: 'gpt-live-1.2', instructions },
+          session: {
+            model: 'gpt-live-1.2',
+            instructions,
+            ...(link
+              ? {
+                  delegation: {
+                    type: 'responses',
+                    responses: {
+                      model: 'gpt-6-luna',
+                      instructions: rules,
+                      tools: tools.map((t) => ({ ...t, strict: false })),
+                      parallel_tool_calls: false,
+                    },
+                  },
+                }
+              : {}),
+            audio: { output: { voice: 'cedar' } },
+          },
           transport: { type: 'webrtc', sdp },
         })
       } else {
@@ -78,8 +163,21 @@ export function routes(key = apiKey, request = fetch) {
           JSON.stringify({
             type: 'realtime',
             model: 'gpt-realtime-2.1',
-            instructions,
-            audio: { output: { voice: 'cedar' } },
+            ...(link ? { tools } : {}),
+            ...(path === '/live/matthew'
+              ? {
+                  instructions:
+                    instructions +
+                    rules +
+                    ' Answer in one short sentence, under 180 characters. Use plain spoken English without markdown.',
+                  output_modalities: ['text'],
+                  audio: {
+                    input: {
+                      turn_detection: { type: 'server_vad', create_response: true, interrupt_response: true },
+                    },
+                  },
+                }
+              : { instructions: instructions + rules, audio: { output: { voice: 'cedar' } } }),
           }),
         )
       }

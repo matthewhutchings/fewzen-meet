@@ -82,6 +82,10 @@ export function speaker(local) {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
       res.flushHeaders()
       response = res
+      // An interrupted local turn must release the synthesizer for the next reply.
+      res.once('close', () => {
+        if (response === res && !res.writableEnded) close()
+      })
       clearTimeout(expire)
       expire = setTimeout(close, 60000)
       if (!worker) launch()

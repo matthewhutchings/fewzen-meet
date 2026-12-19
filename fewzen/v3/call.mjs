@@ -1,3 +1,4 @@
+import { connectTools } from './actions.mjs'
 import * as T from 'three'
 import { portrait } from './portrait.mjs'
 import { perform, planPerformance } from './performance.mjs'
@@ -72,7 +73,12 @@ function draw(now) {
   requestAnimationFrame(draw)
 }
 requestAnimationFrame(draw)
+$('mcp').checked = config.fewzen
+$('activity').textContent = config.fewzen
+  ? 'Requested data goes to OpenAI · changes require approval'
+  : 'Add FEWZEN_MCP_KEY to .env and refresh'
 function ui(state, note = '') {
+  $('mcp').disabled = !!active || !config.fewzen
   $('state').textContent = state
   $('status').textContent = note
   $('start').disabled = !!active || !config.enabled
@@ -93,11 +99,15 @@ function receive(job, track) {
   pull.srcObject = stream
   pull.play().catch(() => {})
   const source = ctx.createMediaStreamSource(stream)
+  attach(job, source, { stream, pull })
+}
+function attach(job, source, remote = {}) {
+  const ctx = job.ctx
   const tap = new AudioWorkletNode(ctx, 'matthew-tap', { outputChannelCount: [1] })
   const wait = ctx.createDelay(1)
   wait.delayTime.value = delay
   source.connect(tap).connect(wait).connect(ctx.destination)
-  job.audio = { stream, source, tap, wait, pull }
+  job.audio = { ...remote, source, tap, wait }
   tap.onprocessorerror = () => finish(job, 'Audio analysis failed')
   tap.port.onmessage = ({ data: { pcm, at } }) => {
     if (job !== active) return
@@ -133,7 +143,8 @@ function finish(job, message = 'Ended') {
   job.mic?.getTracks().forEach((t) => t.stop())
   job.peer.close()
   job.other?.close()
-  if (job.audio) job.audio.pull.srcObject = null
+  if (job.audio?.pull) job.audio.pull.srcObject = null
+  job.voice?.stop()
   job.ctx.close()
   const fps = Math.round(((job.count - 1) * 1000) / (job.frameEnd - job.frameStart))
   $('mute').textContent = 'Mute mic'
@@ -226,12 +237,13 @@ async function connect(demo) {
     beats: [],
     maxJaw: 0,
     count: 0,
+    local: !demo && $('model').value === 'matthew',
     live: !demo && $('model').value === 'session',
   })
   ui('Connecting…')
   job.timeout = setTimeout(() => finish(job, 'Connection timed out'), 35000)
   peer.ontrack = (e) => {
-    if (active === job) receive(job, e.track)
+    if (active === job && !job.local) receive(job, e.track)
   }
   peer.addEventListener('connectionstatechange', () => {
     if (peer.connectionState === 'failed') finish(job, 'Connection failed')
@@ -241,6 +253,11 @@ async function connect(demo) {
     await ctx.audioWorklet.addModule('/tap.mjs')
     if (active !== job) return
     if (demo) return await loopback(job)
+    if ($('mcp').checked) {
+      ui('Discovering Fewzen tools…')
+      job.tools = await connectTools(job)
+      if (active !== job) return
+    }
     const mic = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
       video: false,
@@ -248,6 +265,13 @@ async function connect(demo) {
     if (active !== job) {
       mic.getTracks().forEach((t) => t.stop())
       return
+    }
+    if (job.local) {
+      const input = ctx.createGain()
+      attach(job, input)
+      job.voice = localSpeech(ctx, input, (note) => {
+        if (active === job) $('status').textContent = note
+      })
     }
     job.mic = mic
     peer.addTrack(mic.getAudioTracks()[0], mic)
@@ -257,6 +281,8 @@ async function connect(demo) {
     dc.onmessage = ({ data }) => {
       if (active !== job) return
       const e = JSON.parse(data)
+      job.tools?.event(e)
+      job.voice?.event(e)
       if (e.type === 'session.closed') return finish(job)
       if (e.type === 'error') return finish(job, 'OpenAI session error')
       if (e.type === 'session.started' || e.type === 'session.created') {
@@ -267,7 +293,10 @@ async function connect(demo) {
     const offer = await describe(peer)
     const response = await fetch('/live/' + $('model').value, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/sdp' },
+      headers: {
+        'Content-Type': 'application/sdp',
+        ...(job.tools ? { 'X-Fewzen-Session': job.tools.id } : {}),
+      },
       body: offer.sdp,
       signal: job.abort.signal,
     })
@@ -280,3 +309,102 @@ async function connect(demo) {
 }
 $('demo').onclick = () => connect(true)
 $('start').onclick = () => connect(false)
+
+// Use OpenAI for understanding and text. Only the local worker reads the voice reference.
+function localSpeech(ctx, input, note) {
+  let id,
+    buffer = '',
+    next = 0,
+    queue = Promise.resolve(),
+    controller = new AbortController()
+  const nodes = new Set()
+  function stop() {
+    controller.abort()
+    controller = new AbortController()
+    id = null
+    buffer = ''
+    queue = Promise.resolve()
+    for (const node of nodes) node.stop()
+    nodes.clear()
+    next = 0
+  }
+  async function play(text, signal) {
+    if (signal.aborted) return
+    const r = await fetch('/speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal,
+    })
+    if (!r.ok) throw Error('Matthew voice unavailable (' + r.status + ')')
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+    let data = '',
+      received = false
+    while (!signal.aborted) {
+      const { done, value } = await reader.read()
+      if (done) break
+      data += value
+      const lines = data.split('\n')
+      data = lines.pop()
+      for (const line of lines) {
+        const e = JSON.parse(line)
+        if (e.error) throw Error(e.error)
+        if (!e.pcm || signal.aborted) continue
+        const pcm = new Float32Array(Uint8Array.fromBase64(e.pcm).buffer)
+        const audio = ctx.createBuffer(1, pcm.length, 24000)
+        audio.copyToChannel(pcm, 0)
+        const node = ctx.createBufferSource()
+        node.buffer = audio
+        node.connect(input)
+        nodes.add(node)
+        node.onended = () => {
+          nodes.delete(node)
+          node.disconnect()
+        }
+        const at = Math.max(next, ctx.currentTime + (received ? 0.01 : 0.09))
+        node.start(at)
+        next = at + audio.duration
+        if (!received) note('Matthew · speaking locally')
+        received = true
+      }
+    }
+    if (!received && !signal.aborted) throw Error('No local audio returned')
+  }
+  function flush(final) {
+    while (buffer.trim()) {
+      const boundary = buffer.search(/[.!?](?=\s|$)/)
+      let cut = boundary >= 0 ? boundary + 1 : final ? buffer.length : 0
+      if (cut > 205 || (!cut && buffer.length > 205))
+        cut = buffer.lastIndexOf(' ', 205) > 0 ? buffer.lastIndexOf(' ', 205) : 205
+      if (!cut) return
+      const text = buffer.slice(0, cut).trim()
+      buffer = buffer.slice(cut)
+      const signal = controller.signal
+      queue = queue
+        .then(() => play(text, signal))
+        .catch((e) => {
+          if (!signal.aborted) note(e.message)
+        })
+    }
+  }
+  function event(e) {
+    if (e.type === 'input_audio_buffer.speech_started') {
+      stop()
+      note('Listening…')
+    }
+    if (e.type === 'response.created') {
+      id = e.response.id
+      buffer = ''
+      note('Preparing Matthew’s reply…')
+    }
+    if (e.type === 'response.output_text.delta' && e.response_id === id) {
+      buffer += e.delta
+      flush(false)
+    }
+    if (e.type === 'response.done' && e.response.id === id) {
+      if (e.response.status === 'completed') flush(true)
+      else stop()
+    }
+  }
+  return { event, stop }
+}
