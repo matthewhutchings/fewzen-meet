@@ -308,6 +308,7 @@
     <header>
       <div class="brand">fewzen<span>.</span></div>
       <nav>
+        <a href="/llms.txt" target="_blank">AI guide ↗</a>
         <a href="/v1/openapi.json" target="_blank">OpenAPI ↗</a
         ><a href="/v1/capabilities" target="_blank">API options ↗</a><span id="status">Connecting</span>
       </nav>
@@ -945,7 +946,7 @@
       $('gpuInfo').textContent =
         gpu.detail ||
         (allocated ? 'Stops by ' + new Date(gpu.stopAt).toLocaleTimeString() + ' · ' : '') +
-          (mac
+          (allocated && gpu.keepWarm ? 'Reserved for the full session, including idle time.' : mac
             ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
             : 'Start the GPU on the Mac. Cloud jobs wait while offline.')
       $('gpuControls').hidden = !mac

@@ -62,7 +62,7 @@ const pod = await call('pods', {
   cmd: ['sleep ' + Math.ceil(hours * 3600)],
   stopAt,
 })
-writeFileSync(state, JSON.stringify({ id: pod.id, stopAt, pass: randomBytes(32).toString('hex') }))
+writeFileSync(state, JSON.stringify({ id: pod.id, stopAt, keepWarm: batch && process.argv.includes('--keep-warm'), pass: randomBytes(32).toString('hex') }))
 console.log('Allocated', pod.id, 'USD/hr', pod.cost, 'automatic stop', stopAt)
 const run = (...args) =>
   execFileSync(process.execPath, ['fewzen/runpod/control.mjs', ...args], {

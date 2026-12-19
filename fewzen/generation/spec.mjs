@@ -136,7 +136,7 @@ function operation(method, path, summary, code = 200, schema) {
     required: true,
     schema: text,
   }))
-  if (code === 202) parameters.push({ name: 'Idempotency-Key', in: 'header', schema: text })
+  if (code === 202 && !path.startsWith('cloud/')) parameters.push({ name: 'Idempotency-Key', in: 'header', schema: text })
   const op = {
     summary,
     parameters,
@@ -149,13 +149,14 @@ function operation(method, path, summary, code = 200, schema) {
 }
 for (const name of ['queue', 'generations', 'presets', 'voices', 'avatars', 'capabilities', 'health'])
   operation('get', name, 'Read ' + name)
+operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content = { 'text/plain': { schema: text } }
 operation('get', 'cloud', 'Read RunPod queue worker availability')
 operation(
   'post',
   'cloud/start',
   'Start the dedicated queue GPU on this Mac',
   202,
-  object({ hours: { type: 'number', enum: [0.5, 1, 2] } }),
+  object({ hours: { type: 'number', enum: [0.5, 1, 2] }, keepWarm: { type: 'boolean', default: false, description: 'Keep the GPU allocated while idle through the selected time limit.' } }),
 )
 operation('post', 'cloud/stop', 'Release the idle queue GPU on this Mac', 202, object({}))
 operation('get', 'events', 'Stream queue snapshots as server-sent events')

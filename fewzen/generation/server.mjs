@@ -160,16 +160,22 @@ export async function start(home, port, address, cloud = null) {
         res.end(await readFile(new URL('./index.html', import.meta.url)))
         return
       }
+      if (read && (path === '/llms.txt' || path === '/v1/guide.md')) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.end(await readFile(new URL('./AI-GUIDE.md', import.meta.url)))
+        return
+      }
       if (read && path === '/v1/cloud') return send(cloud?.current() ?? { status: 'offline' })
       if (post && ['/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {
         check(localAddress === '127.0.0.1', 'Manage the GPU from the Mac dashboard', 403)
         check(cloud, 'GPU management disabled', 503)
         check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
         const data = await json(req)
-        keys(data, ['hours'])
+        keys(data, path.endsWith('/start') ? ['hours','keepWarm'] : [])
+        check(data.keepWarm === undefined || typeof data.keepWarm === 'boolean', 'Use a boolean keepWarm')
         if (path.endsWith('/stop'))
           check(!q.cloudRunning(), 'Wait for cloud jobs to finish or cancel them first', 409)
-        return send(path.endsWith('/start') ? cloud.start(data.hours) : cloud.stop(), 202)
+        return send(path.endsWith('/start') ? cloud.start(data.hours, data.keepWarm) : cloud.stop(), 202)
       }
       const idem = h['idempotency-key']
       let m

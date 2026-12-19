@@ -37,7 +37,7 @@ export function cloudManager() {
     polling = false,
     available = {}
   const current = () => ({ status, detail, stopAt: until || undefined, rateLimit: 0.89, ...available })
-  function command(start, hours) {
+  function command(start, hours, keepWarm = false) {
     if (op) throw Object.assign(Error('Cloud operation in progress'), { status: 409 })
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const log = openSync(join(dir, 'deployment.log'), 'a', 0o600)
@@ -45,7 +45,7 @@ export function cloudManager() {
       op = spawn(
         process.execPath,
         start
-          ? ['fewzen/runpod/launch.mjs', String(hours), '--queue']
+          ? ['fewzen/runpod/launch.mjs', String(hours), '--queue', ...(keepWarm ? ['--keep-warm'] : [])]
           : ['fewzen/runpod/control.mjs', 'terminate'],
         {
           cwd: root,
@@ -105,6 +105,7 @@ export function cloudManager() {
       status = 'online'
       detail = ''
       available = {
+        keepWarm: s.keepWarm === true,
         pcm16: !!data.pcm16,
         wide: !!data.wide,
         studio: !!data.studio,
@@ -134,15 +135,15 @@ export function cloudManager() {
     },
     touch(active) {
       if (active) lastUse = Date.now()
-      if (!active && status === 'online' && !op && !available.busy && Date.now() - lastUse >= 300000)
+      if (!active && status === 'online' && !op && !available.busy && !available.keepWarm && Date.now() - lastUse >= 300000)
         command(false)
     },
-    start(hours = 0.5) {
+    start(hours = 0.5, keepWarm = false) {
       if (![0.5, 1, 2].includes(hours))
         throw Object.assign(Error('Choose 0.5, 1 or 2 hours'), { status: 422 })
       if (op || (session() && Date.parse(session().stopAt) > Date.now()))
         throw Object.assign(Error('A queue GPU is already allocated or starting'), { status: 409 })
-      return command(true, hours)
+      return command(true, hours, keepWarm)
     },
     stop() {
       if (!session() || available.busy) throw Object.assign(Error('No idle GPU to stop'), { status: 409 })

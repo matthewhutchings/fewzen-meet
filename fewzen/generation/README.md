@@ -1,5 +1,7 @@
 # Fewzen generation studio
 
+[AI agent guide](AI-GUIDE.md) · [Live guide on the Mac](http://127.0.0.1:8791/llms.txt) · [OpenAPI](http://127.0.0.1:8791/v1/openapi.json)
+
 From the repository root, run `./Fewzen.command --generation` and open [Generation studio](http://127.0.0.1:8791/). Keep the process running. Stop with Ctrl+C. Start it again to resume interrupted work. Set `FEWZEN_GENERATION_PORT` to change the port.
 
 This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Audio and video use the two existing [film environments](../lab/README.md). Script-only jobs using supplied lines require no models. Briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
@@ -14,7 +16,7 @@ Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. 
 
 The default for new plain video scripts is **Mac voice · RunPod video**. The other choices are **Local · Mac** and **Cloud · RunPod**. All use the same history, batches, progress, cancellation, retries, scheduling and downloads. Keep this Mac awake and Generation Studio running for dispatch, file collection and idle shutdown. The cloud queue has one GPU slot independent of the Mac workers. A queued cloud job never starts a paid GPU or switches to local automatically.
 
-On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the model assets and voice reference and sends either the prepared narration (hybrid) or the script (cloud speech) to it. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
+On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the model assets and voice reference and sends either the prepared narration (hybrid) or the script (cloud speech) to it. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. An explicit `keepWarm: true` on the start request disables this idle timeout for that allocation only. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
 
 The unauthenticated LAN API is for a trusted network only. LAN clients can use an allocated GPU. Only loopback can start or stop it. Keep .fewzen-avatar/cloud-queue private. GPU controls accept JSON POST /v1/cloud/start with `{"hours":0.5}` or /v1/cloud/stop with `{}`. GET /v1/cloud reports status.
 
