@@ -1,3 +1,4 @@
+import { history } from './history.mjs'
 // Loopback-only demo. No provider credentials in the browser or the LAN queue.
 import { readFile, lstat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +13,8 @@ const sample = new URL(
   import.meta.url,
 )
 const assets = new Map([
+  ['/history', ['text/html; charset=utf-8', new URL('./history.html', import.meta.url)]],
+  ['/record.mjs', ['text/javascript', new URL('./record.mjs', import.meta.url)]],
   ['/live', ['text/html; charset=utf-8', new URL('./live.html', import.meta.url)]],
   ['/actions.mjs', ['text/javascript', new URL('./actions.mjs', import.meta.url)]],
   ['/call.mjs', ['text/javascript', new URL('./call.mjs', import.meta.url)]],
@@ -32,6 +35,7 @@ export function routes(
   mcpKey = () => credential('FEWZEN_MCP_KEY'),
   connect = discover,
 ) {
+  const archive = history()
   const connections = new Map()
   const expire = setInterval(() => {
     for (const [id, c] of connections) if (c.until < Date.now()) connections.delete(id)
@@ -39,6 +43,7 @@ export function routes(
   expire.unref()
   let pending = false
   return async (req, res, path, host) => {
+    if (path.startsWith('/history/')) return archive(req, res, path, host)
     function send(status, value, type = 'text/plain') {
       res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' })
       res.end(value)

@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en-GB">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Session history · Matthew Live</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #0b1516;
+      color: #eef4ef;
+      font: 15px/1.5 system-ui;
+      margin: 0 auto;
+      max-width: 1440px;
+      padding: 24px 3%;
+    }
+    header,
+    nav,
+    .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    a {
+      color: #caf49f;
+      text-underline-offset: 4px;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: -0.7px;
+      margin: 0 0 8px;
+    }
+    select,
+    input,
+    button {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #39504d;
+      background: #172a29;
+      border-radius: 9px;
+      padding: 9px 12px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover,
+    button[aria-pressed='true'] {
+      background: #caf49f;
+      color: #11231e;
+    }
+    section {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 24px;
+      margin: 20px 0;
+    }
+    video {
+      background: #071011;
+      border-radius: 14px;
+      width: 100%;
+      aspect-ratio: 16/9;
+    }
+    #metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 14px 0;
+    }
+    #metrics div {
+      background: #172a29;
+      padding: 12px;
+      border-radius: 10px;
+    }
+    b {
+      color: #caf49f;
+    }
+    #metrics b {
+      font-size: 22px;
+      display: block;
+    }
+    small,
+    #info,
+    #note {
+      color: #adc2bb;
+    }
+    #rows {
+      max-height: 65vh;
+      overflow: auto;
+    }
+    article {
+      margin: 8px 0;
+      border-radius: 10px;
+      background: #142423;
+      padding: 12px;
+      overflow-wrap: anywhere;
+    }
+    article.selected {
+      box-shadow: inset 3px 0 #caf49f;
+    }
+    article button {
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      padding: 3px 7px;
+      margin-right: 10px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 13px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    p {
+      margin: 6px 0;
+    }
+    nav {
+      justify-content: start;
+      gap: 6px;
+    }
+    nav button {
+      padding: 6px 10px;
+      font-size: 14px;
+    }
+    #search {
+      width: 100%;
+      margin-top: 10px;
+    }
+    .links {
+      justify-content: start;
+      font-size: 14px;
+    }
+    canvas {
+      width: 100%;
+      height: 82px;
+    }
+    #note {
+      font-size: 13px;
+      margin: 14px 0;
+    }
+    @media (max-width: 850px) {
+      section {
+        grid-template-columns: 1fr;
+      }
+      #metrics {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>
+    <h1>Session history</h1>
+    <a href="/live">Matthew Live ↗</a>
+  </header>
+  <header>
+    <select aria-label="Saved session" id="calls"></select
+    ><button id="refresh">Refresh</button>
+  </header>
+  <p id="info" role="status">Loading local sessions…</p>
+  <section hidden id="review">
+    <div>
+      <video controls playsinline preload="metadata"></video>
+      <div id="metrics"></div>
+      <small>Local rendering · frames per second</small><canvas width="900" height="100"></canvas>
+      <div class="links" id="links"></div>
+      <p id="note">
+        Whisper transcribes both audio channels locally. Captions show model text when available, including
+        words that may have been interrupted. Names and timings can be approximate. Reply gap measures the
+        time from the end of your speech to Matthew’s next spoken segment. Overlap can indicate interruption
+        or echo. Usage is reported by the provider where available.
+      </p>
+    </div>
+    <div>
+      <nav id="tabs"></nav>
+      <input id="search" placeholder="Search this session" aria-label="Search this session" />
+      <div id="rows"></div>
+    </div>
+  </section>
+  <script type="module">
+    const $ = (id) => document.getElementById(id),
+      video = document.querySelector('video')
+    const el = (tag, text) => {
+      const e = document.createElement(tag)
+      e.textContent = text
+      return e
+    }
+    const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
+    let tab = 'Transcript',
+      rows = {},
+      generation = 0,
+      timer,
+      selected
+    for (const label of ['Transcript', 'Captions', 'Tools', 'Timeline', 'Usage']) {
+      const b = el('button', label)
+      b.onclick = () => {
+        tab = label
+        render()
+      }
+      $('tabs').append(b)
+    }
+    function render() {
+      for (const b of $('tabs').children) b.setAttribute('aria-pressed', b.textContent === tab)
+      const needle = $('search').value.toLowerCase()
+      const target = $('rows')
+      target.replaceChildren()
+      for (const row of rows[tab] || []) {
+        if (!JSON.stringify(row).toLowerCase().includes(needle)) continue
+        const card = el('article', ''),
+          jump = el('button', clock(row.at))
+        card.dataset.start = row.at
+        card.dataset.end = row.end ?? row.at + 1
+        jump.onclick = () => {
+          video.currentTime = row.at
+          video.play().catch(() => {})
+        }
+        card.append(jump, el('b', row.title))
+        if (row.text) card.append(el('p', row.text))
+        if (row.details) {
+          const more = el('details', '')
+          more.append(el('summary', 'Details'), el('pre', JSON.stringify(row.details, null, 2)))
+          card.append(more)
+        }
+        target.append(card)
+      }
+      if (!target.childElementCount)
+        target.append(el('p', needle ? 'No matches.' : 'No entries available yet.'))
+    }
+    video.ontimeupdate = () => {
+      for (const c of $('rows').children)
+        c.classList.toggle(
+          'selected',
+          video.currentTime >= +c.dataset.start && video.currentTime < +c.dataset.end,
+        )
+    }
+    $('search').oninput = render
+    $('calls').onchange = () => {
+      location.hash = $('calls').value
+    }
+    window.onhashchange = load
+    $('refresh').onclick = load
+    async function load() {
+      const seq = ++generation
+      clearTimeout(timer)
+      try {
+        const list = await (await fetch('/history/list')).json()
+        if (seq !== generation) return
+        $('calls').replaceChildren(
+          ...list.map(
+            (m) =>
+              new Option(
+                new Date(m.started).toLocaleString('en-GB') + ' · ' + m.model + ' · ' + m.state,
+                m.id,
+              ),
+          ),
+        )
+        const m = list.find((x) => x.id === location.hash.slice(1)) || list[0]
+        if (!m) {
+          $('info').textContent = 'No saved sessions yet.'
+          return
+        }
+        $('calls').value = m.id
+        const base = '/history/' + m.id + '/'
+        const raw = await (await fetch(base + 'events.jsonl')).text()
+        const events = raw
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+        const transcript = m.transcript ? await (await fetch(base + 'transcript.json')).json() : []
+        if (seq !== generation) return
+        $('review').hidden = false
+        if (selected !== m.id) {
+          $('search').value = ''
+          selected = m.id
+          tab = 'Transcript'
+        }
+        const src = base + (m.replay ? 'replay.webm' : 'source.webm')
+        if (m.replay || m.state === 'Incomplete recording') {
+          if (video.getAttribute('src') !== src) video.src = src
+        } else {
+          video.removeAttribute('src')
+          video.load()
+        }
+        $('info').textContent = [
+          m.state,
+          m.outcome,
+          m.durationMs ? clock(m.durationMs / 1000) + ' elapsed' : '',
+          m.mcp ? 'Fewzen enabled' : 'Fewzen off',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        const offset = events.find((e) => e.type === 'recording')?.offset || 0
+        const at = (e) => Math.max(0, (e.ms - offset) / 1000)
+        const toolEvents = events.filter((e) =>
+          ['discovery', 'tool', 'approval', 'result', 'error'].includes(e.type),
+        )
+        const calls = new Map()
+        function item(e) {
+          const { ms, type, ...details } = e
+          if (type === 'tool') calls.set(e.call, ms)
+          const time = type === 'result' && calls.has(e.call) ? ' · ' + (ms - calls.get(e.call)) + ' ms' : ''
+          const label =
+            type === 'result'
+              ? e.ok
+                ? 'Complete'
+                : 'Failed'
+              : type === 'approval'
+                ? e.approve
+                  ? 'Approved'
+                  : 'Declined'
+                : type
+          return {
+            at: at(e),
+            title: [label, e.name || e.state || e.outcome || e.code].filter(Boolean).join(' · ') + time,
+            details,
+          }
+        }
+        const perf = events.filter((e) => e.type === 'performance' && e.ms > offset)
+        rows = {
+          Captions: [],
+          Transcript: transcript.map((t) => ({ at: t.start, end: t.end, title: t.speaker, text: t.text })),
+          Tools: toolEvents.map(item),
+          Timeline: events.filter((e) => !['caption', 'performance'].includes(e.type)).map(item),
+          Usage: events.filter((e) => e.usage).map(item),
+        }
+        for (const e of events.filter((e) => e.type === 'caption')) {
+          const last = rows.Captions.at(-1)
+          if (last?.title === e.speaker && at(e) - last.end < 2) {
+            last.text += e.text
+            last.end = at(e)
+          } else rows.Captions.push({ at: at(e), end: at(e), title: e.speaker, text: e.text })
+        }
+        const gaps = []
+        const overlap = []
+        for (let i = 1; i < transcript.length; i++) {
+          const a = transcript[i - 1],
+            b = transcript[i]
+          if (a.speaker !== b.speaker && a.end > b.start + 0.1)
+            overlap.push({
+              at: b.start,
+              title: 'Possible overlap',
+              text:
+                b.speaker +
+                ' began speaking ' +
+                (a.end - b.start).toFixed(2) +
+                's before the previous segment ended.',
+            })
+        }
+        rows.Timeline.push(...overlap)
+        rows.Timeline.sort((a, b) => a.at - b.at)
+        for (let i = 1; i < transcript.length; i++)
+          if (transcript[i].speaker === 'Matthew' && transcript[i - 1].speaker === 'You')
+            gaps.push(transcript[i].start - transcript[i - 1].end)
+        const mean = (a) => a.reduce((s, n) => s + n, 0) / a.length
+        const positive = gaps.filter((n) => n >= 0)
+        $('metrics').replaceChildren()
+        for (const [label, value] of [
+          ['Mean fps', perf.length ? mean(perf.map((e) => e.fps)).toFixed(1) : '—'],
+          ['Reply gap', positive.length ? mean(positive).toFixed(2) + 's' : '—'],
+          ['Tool calls', events.filter((e) => e.type === 'tool').length],
+          ['Errors', events.filter((e) => e.type === 'error' || e.ok === false).length],
+        ]) {
+          const box = el('div', '')
+          box.append(el('small', label), el('b', value))
+          $('metrics').append(box)
+        }
+        const ctx = document.querySelector('canvas').getContext('2d')
+        ctx.clearRect(0, 0, 900, 100)
+        perf.forEach((e, i) => {
+          ctx.fillStyle = e.fps >= 30 ? '#a5dc9a' : '#ffa87a'
+          const h = Math.min(96, e.fps * 1.5)
+          ctx.fillRect((i * 900) / perf.length, 98 - h, Math.max(1, 900 / perf.length - 2), h)
+        })
+        $('links').replaceChildren()
+        for (const name of [
+          ...(m.replay ? ['replay.webm'] : []),
+          ...(m.transcript ? ['transcript.txt', 'transcript.json'] : []),
+          'events.jsonl',
+          'session.json',
+          ...(m.durationMs && m.state !== 'No media' ? ['source.webm'] : []),
+        ]) {
+          const a = el('a', name)
+          a.href = base + name
+          a.download = name
+          $('links').append(a)
+        }
+        render()
+        if (['Recording', 'Processing', 'Transcribing'].includes(m.state)) timer = setTimeout(load, 3500)
+      } catch {
+        $('info').textContent = 'Could not load the session. Refresh to retry.'
+      }
+    }
+    load()
+  </script>
+</html>

@@ -130,6 +130,17 @@
     <h1>Matthew <strong>Live</strong></h1>
     <span id="state" role="status">Loading 3D model…</span>
   </header>
+  <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px">
+    <label><input type="checkbox" id="retain" checked /> Save session on this Mac</label>
+    <strong id="recordState" role="status" style="color: #ffb899"></strong>
+    <a style="color: #d0fa9d; margin-left: auto" id="history" href="/history" target="_blank" rel="noopener"
+      >Session history ↗</a
+    >
+  </div>
+  <small
+    >When enabled, Matthew saves microphone audio, avatar video and voice, transcripts, metrics and Fewzen
+    tool details until removed. Make sure everyone agrees before recording.</small
+  >
   <canvas id="view" width="1920" height="1080"></canvas>
   <nav>
     <select aria-label="Voice and model" id="model">

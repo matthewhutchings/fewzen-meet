@@ -31,6 +31,7 @@ function confirmAction(result, signal) {
 export async function connectTools(job) {
   const signal = job.abort.signal
   const { id, names } = await post('connect', {}, signal)
+  job.journal?.log('discovery', { count: names.length })
   const output = $('activity')
   const catalogue = $('catalogue')
   $('toolCount').textContent = names.length + ' Fewzen tools'
@@ -52,15 +53,29 @@ export async function connectTools(job) {
     try {
       const params = JSON.parse(item.arguments)
       const name = item.name === 'fewzen_run' ? params.name : 'Tool search'
+      job.journal?.log('tool', {
+        name,
+        call: item.call_id,
+        input: item.name === 'fewzen_run' ? JSON.parse(params.arguments_json) : params,
+      })
       output.textContent = 'Checking ' + name
       let result = await post('invoke', { id, method: item.name, params }, signal)
       if (result.approval) {
         const approve = await confirmAction(result, signal)
+        job.journal?.log('approval', { name, call: item.call_id, approve })
         result = await post('decide', { id, approval: result.approval, approve }, signal)
       }
+      job.journal?.log('result', {
+        name,
+        call: item.call_id,
+        ok: result.ok !== false,
+        result:
+          item.name === 'fewzen_run' ? result : { schema: result.tool?.name, count: result.names?.length },
+      })
       output.textContent = name + (result.ok === false ? ' · declined or failed' : ' · complete')
       return result
     } catch {
+      job.journal?.log('error', { call: item.call_id, message: 'Fewzen request failed' })
       output.textContent = 'Fewzen request failed'
       return { ok: false, error: 'No confirmed result. Check state before retrying.' }
     }

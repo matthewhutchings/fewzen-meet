@@ -62,6 +62,7 @@ try {
     }
   })
   await page.waitForFunction(() => document.querySelector('video').videoWidth === 1920)
+  await page.uncheck('#retain')
   await page.click('#demo')
   await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Receiving speech'))
   const before = await page.evaluate(() => window.readStats())

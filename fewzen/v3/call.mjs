@@ -1,3 +1,4 @@
+import { record } from './record.mjs'
 import { connectTools } from './actions.mjs'
 import * as T from 'three'
 import { portrait } from './portrait.mjs'
@@ -66,6 +67,7 @@ function draw(now) {
   }
   frames++
   if (now - tick >= 1000) {
+    job?.journal?.log('performance', { fps: Math.round((1000 * frames) / (now - tick)), jaw: job.maxJaw })
     $('fps').textContent = '1920 × 1080 · ' + Math.round((1000 * frames) / (now - tick)) + ' fps'
     frames = 0
     tick = now
@@ -78,6 +80,7 @@ $('activity').textContent = config.fewzen
   ? 'Requested data goes to OpenAI · changes require approval'
   : 'Add FEWZEN_MCP_KEY to .env and refresh'
 function ui(state, note = '') {
+  $('retain').disabled = !!active
   $('mcp').disabled = !!active || !config.fewzen
   $('state').textContent = state
   $('status').textContent = note
@@ -107,6 +110,7 @@ function attach(job, source, remote = {}) {
   const wait = ctx.createDelay(1)
   wait.delayTime.value = delay
   source.connect(tap).connect(wait).connect(ctx.destination)
+  job.journal?.output(wait)
   job.audio = { ...remote, source, tap, wait }
   tap.onprocessorerror = () => finish(job, 'Audio analysis failed')
   tap.port.onmessage = ({ data: { pcm, at } }) => {
@@ -118,6 +122,7 @@ function attach(job, source, remote = {}) {
     const hop = Math.round(offset * 100)
     for (let i = 0; i < features.length; i++) job.features[hop + i] = features[i]
     browAccents(job.features, job.beats, hop)
+    job.journal?.sound(features.some((f) => f.level > 0.15))
     if (job.first == null && features.some((f) => f.level > 0.15)) {
       job.first = performance.now()
       $('status').textContent = 'Receiving speech · 120 ms animation buffer'
@@ -137,8 +142,10 @@ function attach(job, source, remote = {}) {
 function finish(job, message = 'Ended') {
   if (active !== job) return
   active = null
+  if (!['Ended', 'Local test complete'].includes(message)) job.journal?.log('error', { message })
   clearTimeout(job.timeout)
   clearTimeout(job.end)
+  job.journal?.finish(message, { frames: job.count, peakJaw: job.maxJaw, visemes: job.mouth.events.length })
   job.abort.abort()
   job.mic?.getTracks().forEach((t) => t.stop())
   job.peer.close()
@@ -179,6 +186,7 @@ $('mute').onclick = () => {
   const mic = active?.mic?.getAudioTracks()[0]
   if (mic) {
     mic.enabled = !mic.enabled
+    active.journal?.log(mic.enabled ? 'unmute' : 'mute')
     $('mute').textContent = mic.enabled ? 'Mute mic' : 'Unmute mic'
   }
 }
@@ -246,13 +254,29 @@ async function connect(demo) {
     if (active === job && !job.local) receive(job, e.track)
   }
   peer.addEventListener('connectionstatechange', () => {
+    job.journal?.log('connection', { state: peer.connectionState })
     if (peer.connectionState === 'failed') finish(job, 'Connection failed')
   })
   try {
     await ctx.resume()
     await ctx.audioWorklet.addModule('/tap.mjs')
     if (active !== job) return
-    if (demo) return await loopback(job)
+    $('recordState').textContent = 'Recording off'
+    if ($('retain').checked) {
+      job.journal = await record(
+        job,
+        demo ? 'Local test' : $('model').selectedOptions[0].text,
+        !demo && $('mcp').checked,
+      )
+      if (active !== job) {
+        job.journal.finish('Cancelled', {})
+        return
+      }
+    }
+    if (demo) {
+      job.journal?.attach()
+      return await loopback(job)
+    }
     if ($('mcp').checked) {
       ui('Discovering Fewzen tools…')
       job.tools = await connectTools(job)
@@ -266,6 +290,8 @@ async function connect(demo) {
       mic.getTracks().forEach((t) => t.stop())
       return
     }
+    job.mic = mic
+    job.journal?.attach(mic)
     if (job.local) {
       const input = ctx.createGain()
       attach(job, input)
@@ -273,7 +299,6 @@ async function connect(demo) {
         if (active === job) $('status').textContent = note
       })
     }
-    job.mic = mic
     peer.addTrack(mic.getAudioTracks()[0], mic)
     ui('Connecting to OpenAI…')
     const dc = (job.dc = peer.createDataChannel('oai-events'))
@@ -281,6 +306,7 @@ async function connect(demo) {
     dc.onmessage = ({ data }) => {
       if (active !== job) return
       const e = JSON.parse(data)
+      job.journal?.event(e)
       job.tools?.event(e)
       job.voice?.event(e)
       if (e.type === 'session.closed') return finish(job)

@@ -38,3 +38,16 @@ Set `FEWZEN_MCP_KEY` in the ignored root `.env` or the server environment and re
 Ask Matthew to look up a project by name. GPT-Live uses a Responses delegation with GPT-6 Luna. Realtime uses function calling directly. Both search the current catalogue and retrieve schemas on demand. A voice session can request any discovered operation within the key's permissions. Tool results are sent to OpenAI and can be spoken aloud. Use the least privileged key suitable for the conversation and leave MCP off for calls with untrusted speakers. Workspace listings return summary fields and long results can be truncated.
 
 Only tools explicitly marked read-only and passing the safety checks run immediately. Review the exact tool name and arguments before choosing **Approve once** for everything else. Denying or ignoring the request prevents execution. Approval expires after one minute. The connection expires after one hour or when the call ends. When a write fails without a definitive result, verify the workspace before retrying. The meeting recorder and generation queue retain their own tool restrictions.
+
+## Session history
+
+Reload [Matthew Live](http://127.0.0.1:8793/live) after upgrading. **Save session on this Mac** starts checked for each new page. Uncheck it before starting to skip recording and session logging. Confirm everyone agrees before recording. The same setting applies to the local test. Use **End** and wait for the save indicator before closing the tab.
+
+Open [Session history](http://127.0.0.1:8793/history) for replay, timestamped transcripts, provider captions, tools, approvals, usage and timing. Search the current tab or select a timestamp to seek. Each session lives in an owner-only folder under `.fewzen-avatar/live-history/<id>/`, outside Git. Files remain until manually removed. The local server binds to loopback. Other local software with access to that server or user account may read the history. The archive has no separate encryption.
+
+- `source.webm` stores the avatar canvas and stereo audio. The microphone is on the left and Matthew's outgoing voice is on the right. No video from the user's camera is requested. `replay.webm` holds a seekable copy with mixed audio. Allow several GB per hour for both copies.
+- `events.jsonl` includes relative times, tool details, connection and error events, model captions, periodic render stats and reported usage. Some sensitive fields are masked and large results are shortened. Recordings, transcripts and other fields can contain confidential information. Treat exports as private. Usage is not an invoice.
+- `transcript.txt` and `transcript.json` are generated from the recorded audio by the existing offline English faster-whisper installation after the session ends. Corrections may be needed, especially for names and overlapping speech. Captions are provider events and may include text that was never played. Reply gaps are estimates from the transcribed audio.
+- `session.json` tracks processing and completion. Media uploads in chunks, and unfinished sessions can be recovered on the next history request after a restart. Closing abruptly can lose the last chunks. The archive cannot recover earlier unrecorded calls.
+
+Run `node --test fewzen/v3/*.test.mjs` to check storage and live integrations with isolated test data.
