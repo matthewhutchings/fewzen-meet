@@ -54,13 +54,7 @@ test('approved defaults, nested controls and script limits', () => {
     { arbitrary: true },
   ])
     assert.throws(() => resolveJob({ text: 'Hello', ...change }))
-  for (const change of [
-    { pause: 159 },
-    { pace: 2 },
-    { emotion: 'mad' },
-    { seed: -1 },
-    { services: ['bad'] },
-  ])
+  for (const change of [{ pause: 159 }, { pace: 2 }, { emotion: 'mad' }, { seed: -1 }, { services: ['bad'] }])
     assert.throws(() => resolveJob({ lines: [{ line: 'Welcome', ...change }] }))
 })
 test('signed notifications require an explicitly configured endpoint', async (t) => {
@@ -346,7 +340,7 @@ test('prefetch holds video until the preceding worker closes and dispatch honour
     for (let i = 0; i < 40 && workers.length < count; i++) await delay(50)
     assert.equal(workers.length, count)
   }
-  const [a, b, c] = q.submit([{ text: 'One.' }, { text: 'Two.' }, { text: 'One.' }])
+  const [a, b, c] = q.submit(['One.', 'Two.', 'One.'].map((text) => ({ worker: 'local', text })))
   await waitFor(1)
   workers[0].emit('message', { stage: 'Editing', progress: 84 })
   await waitFor(2)
@@ -384,14 +378,25 @@ test('English delivery options validate independently of rendering and language'
   const generator = 'voxcpm2'
   for (const delivery of ['conversational', 'presenter', 'storytelling']) {
     const voice = { generator, delivery, takes: 3 }
-    assert.deepEqual(job(voice, { mode: 'audio' }).speech, { ...voice, greetingCheck: 1, emotion: 'automatic' })
+    assert.deepEqual(job(voice, { mode: 'audio' }).speech, {
+      ...voice,
+      greetingCheck: 1,
+      emotion: 'automatic',
+    })
     assert.equal(job(voice, { engine: '3d', performance: { emotion: 'concern' } }).speech.emotion, 'concern')
   }
   assert.equal(job({ generator }).speech.takes, 1)
   assert.equal(job({ generator }).speech.delivery, 'conversational')
   assert.equal(job({ language: 'es' }).speech.generator, 'classic')
   assert.equal(job({ generator: 'omnivoice' }).speech.generator, 'omnivoice')
-  for (const invalid of [{ language: 'es' }, { takes: 0 }, { takes: 4 }, { takes: '2' }, { delivery: 'invalid' }, { generator: 'classic', takes: 3 }])
+  for (const invalid of [
+    { language: 'es' },
+    { takes: 0 },
+    { takes: 4 },
+    { takes: '2' },
+    { delivery: 'invalid' },
+    { generator: 'classic', takes: 3 },
+  ])
     assert.throws(() => job({ generator, ...invalid }))
 })
 
@@ -404,7 +409,7 @@ test('regenerating a pre-check greeting cannot reuse unchecked audio or video', 
     await rm(root, { recursive: true, force: true })
   })
   q.pause(true)
-  const input = { text: 'Hi there.', voice: { generator: 'voxcpm2' } }
+  const input = { worker: 'local', text: 'Hi there.', voice: { generator: 'voxcpm2' } }
   const [parent] = q.submit([input])
   parent.status = 'completed'
   parent.result = { files: { timing: 'timing.json' } }
@@ -413,4 +418,213 @@ test('regenerating a pre-check greeting cannot reuse unchecked audio or video', 
   const [fresh] = q.submit([input], undefined, parent)
   assert.equal(fresh.job.reuseAudio, undefined)
   assert.equal(fresh.job.reuseVideo, undefined)
+})
+
+test('cloud jobs validate supported features and keep all spoken text', () => {
+  const text = 'Here is one sentence. '.repeat(34).trim()
+  const job = resolveJob({ worker: 'cloud', engine: 'neural', quality: 'hd', framing: 'close', text })
+  assert.equal(job.profile, 'wide')
+  assert.equal(job.zoom, 1.24)
+  assert.equal(job.worker, 'runpod')
+  assert.equal(job.script.lines.map((r) => r.line).join(' '), text)
+  assert.ok(job.script.lines.every((r) => r.line.length <= 260))
+  assert.equal(resolveJob({ worker: 'runpod', mode: 'audio', text }).profile, 'classic')
+  assert.equal(resolveJob({ worker: 'runpod', engine: '3d', text }).script.engine, '3d')
+  for (const opt of [
+    { worker: 'other' },
+    { zoom: 2 },
+    { profile: 'studio', framing: 'close' },
+    { language: 'fr' },
+    { text: 'x'.repeat(261) },
+    { lines: [{ line: 'hi' }] },
+    { room: 'example' },
+    { mode: 'script' },
+  ]) {
+    assert.throws(() => resolveJob({ worker: 'runpod', text, ...opt }), { status: 422 })
+  }
+})
+
+test('offline cloud jobs remain queued while the Mac runs; management requires an explicit request', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'cloud-queue-'))
+  const cloud = {
+    current: () => ({ status: 'offline' }),
+    ready: () => false,
+    touch() {},
+    close() {},
+    start: (h) => ({ hours: h }),
+    stop: () => ({ status: 'stopping' }),
+  }
+  const svc = await start(home, 0, undefined, cloud)
+  t.after(async () => {
+    svc.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const post = async (path, data) =>
+    fetch(svc.url + '/v1/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  const res = await post('batches', {
+    jobs: [
+      { worker: 'runpod', text: 'First.' },
+      { worker: 'local', text: 'Second.', mode: 'script' },
+    ],
+  })
+  assert.equal(res.status, 202)
+  const {
+    jobs: [a, b],
+  } = await res.json()
+  const get = async (id) => (await fetch(svc.url + '/v1/generations/' + id)).json()
+  for (let i = 0; i < 60 && (await get(b.id)).status !== 'completed'; i++) await delay(100)
+  assert.equal((await get(b.id)).status, 'completed')
+  assert.equal((await get(a.id)).status, 'queued')
+  assert.equal((await get(a.id)).worker, 'runpod')
+  assert.equal((await post('generations/' + a.id + '/cancel', {})).status, 200)
+  assert.equal((await post('cloud/start', { hours: 0.5 })).status, 202)
+  assert.equal((await post('cloud/stop', {})).status, 202)
+})
+
+test('API routing defaults to Mac speech and neural video without breaking local or cloud modes', async () => {
+  const { resolveSubmission: route } = await import('./routing.mjs')
+  const text = 'Welcome.'
+  const simple = route({ text })
+  assert.deepEqual(
+    [simple.worker, simple.voiceWorker, simple.profile, simple.script.engine],
+    ['runpod', 'local', 'wide', 'neural'],
+  )
+  assert.equal(route({ text, mode: 'audio' }).worker, undefined)
+  assert.equal(route({ text, preset: 'matthew-3d' }).script.engine, '3d')
+  assert.equal(route({ text, worker: 'local' }).script.engine, 'detail')
+  assert.equal(route({ text, worker: 'runpod' }).speech.generator, 'Qwen 1.7B')
+  assert.equal(route({ text, voice: { worker: 'runpod' } }).speech.generator, 'Qwen 1.7B')
+  const full = route({
+    worker: 'runpod',
+    engine: 'neural',
+    voice: {
+      worker: 'local',
+      generator: 'voxcpm2',
+      delivery: 'conversational',
+      takes: 3,
+      mastering: 'studio',
+    },
+    camera: { style: 'cinematic', movement: 'slow-push', tracking: true, framing: 'medium' },
+    background: { type: 'office' },
+    output: { resolution: '1080p', fps: 30, captions: true },
+    lines: [{ line: text, expression: 'smile', pace: 0.94, pause: 550 }],
+  })
+  assert.equal(full.camera, 'cinematic')
+  assert.equal(full.tracking, true)
+  assert.equal(full.script.lines[0].pace, 0.94)
+  assert.equal(full.speech.takes, 3)
+  assert.equal(full.mastering, 'studio')
+  assert.equal(route({ text, language: 'fr' }).script.language, 'fr')
+  assert.equal(route({ text, language: 'fr' }).speech.generator, 'classic')
+  assert.throws(() => route({ text, voiceWorker: 'local', worker: 'runpod', profile: 'classic' }))
+  assert.throws(() => route({ text, output: { followCamera: true, camera: 'cinematic' } }))
+  assert.throws(() => route({ text, worker: 'local', voiceWorker: 'runpod' }))
+})
+
+test('recording copies keep the original, never synthesize substitute speech or inherit a webhook', async () => {
+  const { recordingCopy, resolveSubmission } = await import('./routing.mjs')
+  const source = {
+    id: 'gen_saved',
+    status: 'completed',
+    job: resolveJob({ text: 'Hi.', engine: '3d', output: { camera: 'cinematic', followCamera: true } }),
+    result: { files: { audio: 'narration.wav', timing: 'timing.json' } },
+    input: { webhook: 'example' },
+  }
+  const copy = recordingCopy(source)
+  assert.equal(copy.webhook, undefined)
+  const job = resolveSubmission(copy, () => source)
+  assert.equal(job.recordingFrom, source.id)
+  assert.equal(job.camera, 'cinematic')
+  assert.throws(() => resolveSubmission({ ...copy, text: 'New words.' }, () => source))
+  assert.throws(() => resolveSubmission(copy, () => ({ ...source, status: 'failed' })))
+})
+
+test('long neural narration uses frame-aligned takes and prefers natural pauses', async () => {
+  const { takes } = await import('./remote.mjs')
+  assert.deepEqual(takes(30, []), [{ start: 0, end: 750 }])
+  const parts = takes(89.21, [{ end: 24 }, { reply: 25 }])
+  assert.equal(parts[0].end, 613)
+  assert.equal(parts.at(-1).end, 2231)
+  assert.ok(parts.every((x, i) => x.end - x.start <= 750 && (!i || parts[i - 1].end === x.start)))
+})
+
+test('mixed API batch exposes the default split and explicitly local and cloud overrides', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'route-'))
+  const svc = await start(home, 0)
+  t.after(async () => {
+    svc.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const post = async (path, data) =>
+    fetch(svc.url + '/v1/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  await post('queue/pause', {})
+  const res = await post('batches', {
+    jobs: [
+      { text: 'Default.' },
+      { text: 'Local.', worker: 'local' },
+      { text: 'Cloud.', worker: 'runpod' },
+      { mode: 'audio', text: 'Voice.' },
+    ],
+  })
+  assert.equal(res.status, 202)
+  const { jobs } = await res.json()
+  assert.deepEqual(
+    jobs.map((j) => [j.worker, j.voiceWorker, j.engine]),
+    [
+      ['runpod', 'local', 'neural'],
+      ['local', 'local', 'detail'],
+      ['runpod', 'runpod', 'neural'],
+      ['local', 'local', 'detail'],
+    ],
+  )
+  assert.equal((await post('generations', { recordingFrom: jobs[0].id })).status, 422)
+  assert.equal((await post('generations', { recordingFrom: '../../outside' })).status, 404)
+})
+
+test('hybrid dispatch completes each stage once and leaves the GPU free during composition', async (t) => {
+  const { queue } = await import('./queue.mjs')
+  const { EventEmitter } = await import('node:events')
+  const { writeFileSync } = await import('node:fs')
+  const home = await mkdtemp(join(tmpdir(), 'split-'))
+  const calls = []
+  let ready = false
+  const q = queue(home, {
+    cloud: { current: () => ({ status: 'offline' }), ready: () => ready, touch() {}, close() {} },
+    startWorker(_url, [dir]) {
+      const child = new EventEmitter()
+      calls.push(child)
+      writeFileSync(join(dir, 'result.json'), '{"files":{}}')
+      writeFileSync(join(dir, 'script.json'), '{"title":"ok"}')
+      return child
+    },
+  })
+  t.after(async () => {
+    q.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const [j] = q.submit([{ text: 'Hybrid.' }])
+  for (let n = 0; n < 20 && !calls.length; n++) await delay(50)
+  assert.equal(q.view(j).phase, 'voice')
+  assert.equal(q.cloudRunning(), false)
+  calls[0].emit('close', 0)
+  assert.equal(j.status, 'queued')
+  assert.equal(q.view(j).phase, 'gpu')
+  ready = true
+  for (let n = 0; n < 20 && calls.length < 2; n++) await delay(50)
+  assert.equal(q.cloudRunning(), true)
+  ready = false
+  calls[1].emit('close', 0)
+  assert.equal(q.cloudRunning(), false)
+  assert.equal(q.view(j).phase, 'compose')
+  calls[2].emit('close', 0)
+  assert.equal(j.status, 'completed')
+  assert.equal(j.attempts, 1)
 })

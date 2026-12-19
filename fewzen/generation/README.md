@@ -8,7 +8,62 @@ This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on m
 
 Paste spoken text, give a brief or import a saved film script such as `.fewzen-avatar/matthew/homepage.json`. The JSON editor represents the complete request. Add `"mode": "audio"` to a saved script for a voice preview. A full render is the default. Use **Edit copy** to change a submitted request. The original job stays intact.
 
-Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. All engines render only the requested cameras. Detail and Live share one face pass across views. Choosing a single camera saves the second composition and encode. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default local preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. All engines render only the requested cameras. Detail and Live share one face pass across views. Choosing a single camera saves the second composition and encode. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+
+## Choosing a worker
+
+The default for new plain video scripts is **Mac voice · RunPod video**. The other choices are **Local · Mac** and **Cloud · RunPod**. All use the same history, batches, progress, cancellation, retries, scheduling and downloads. Keep this Mac awake and Generation Studio running for dispatch, file collection and idle shutdown. The cloud queue has one GPU slot independent of the Mac workers. A queued cloud job never starts a paid GPU or switches to local automatically.
+
+On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the model assets and voice reference and sends either the prepared narration (hybrid) or the script (cloud speech) to it. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
+
+The unauthenticated LAN API is for a trusted network only. LAN clients can use an allocated GPU. Only loopback can start or stop it. Keep .fewzen-avatar/cloud-queue private. GPU controls accept JSON POST /v1/cloud/start with `{"hours":0.5}` or /v1/cloud/stop with `{}`. GET /v1/cloud reports status.
+
+```sh
+curl http://127.0.0.1:8791/v1/generations -H 'Content-Type: application/json' \
+  -d '{"text":"Welcome to Fewzen."}'
+```
+
+### Mac narration and RunPod neural video
+
+A plain video request prepares speech immediately on the Mac, even when RunPod is offline. The worker sends 16 kHz mono audio for animation and retains the full-rate master here. Once the 640px square performance returns, the Mac composites the final 1920×1080 video at 30 fps. The GPU can work on the next take during composition. Audio-only and script-only requests default to the Mac. Explicit Mac presets and rig options keep the local renderer. For an entirely local job set `"worker":"local"` explicitly.
+
+```json
+{
+  "videoWorker": "runpod",
+  "voiceWorker": "local",
+  "voice": {"generator":"voxcpm2","delivery":"conversational","takes":2,"mastering":"studio"},
+  "camera": {"style":"cinematic","movement":"slow-push","tracking":true,"framing":"medium"},
+  "background": {"type":"office"},
+  "lines": [{"line":"Welcome to Fewzen.","pace":0.94,"pause":550}]
+}
+```
+
+Use `language` with the existing local speech options. Hybrid accepts spoken lines, text or a brief. Long scripts use the local 3D script limits. The GPU receives up to 30 seconds at a time, favouring pauses. Each chunk generates a fresh portrait performance, so movement can change at a join. Completed takes survive retries. The original single narration track is used throughout the final export.
+
+When local SyncNet weights are available, composition checks the first ten seconds. For a consistent 40–120 ms mouth lead with a successful 200 ms control check, it holds the first video frame for the measured delay. The audio track and timestamps stay unchanged. This checks overall alignment and cannot guarantee each syllable aligns.
+
+Choose `camera.style` or `output.camera` from fixed, edited, both and cinematic. Edited cuts between framings at longer intervals between lines. Cinematic applies a slow push. Tracking stabilises the face in frame. Exact eye direction, poses, hands and expressions remain 3D controls. Set `output.background` to `transparent` for a large ProRes 4444 MOV, or use an uploaded `room` ID with an edited or cinematic view. Transparent exports cannot include HTML review.
+
+### Reuse a completed recording
+
+Click **Copy to RunPod** on a completed card and review the JSON before submitting. This preserves the spoken audio, timestamps, title and camera mode. A fresh neural performance can differ from the original. The original remains unchanged. Existing hybrid portraits can be reframed on the Mac without another GPU render.
+
+```json
+{"recordingFrom":"gen_REPLACE_WITH_ID","output":{"camera":"cinematic"}}
+```
+
+Send that body to `POST /v1/generations`. Omit text and voice options when reusing a recording. Alternatively, `GET /v1/generations/{id}/recording-copy` returns a suggested body without queuing it. Retry resumes the same failed or cancelled job on its original worker.
+
+### Cloud speech and video
+
+For backwards compatibility, explicit `"worker":"runpod"` alone selects cloud speech as well. Set `"voiceWorker":"local"` to override it on wide video. Cloud supports English Matthew with plain text or plain line objects, up to 3,000 characters and 30 takes. Newlines start takes. Neural takes split at 260 characters and classic takes at 600. Cuts may be visible between takes. Briefs, script-only output, advanced motion and local voice settings require Local. Unsupported combinations return 422.
+
+| Cloud selection | Output |
+|---|---|
+| `profile: "wide"` (default) | Neural 640px face composited and interpolated to 1080p30. Use wide, medium or close framing |
+| `profile: "studio"` | Neural 512×512 at 25 fps |
+| `profile: "classic"` | Matthew 3D at 1080p30 |
+| `mode: "audio"` | Voice only, omit profile |
 
 ## Queue performance
 
@@ -188,7 +243,7 @@ For the same result when retrying a submission, send a unique `Idempotency-Key` 
 }
 ```
 
-Supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30. See the 3D profiles for additional resolutions.
+For new narration, supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30. See the 3D profiles for additional resolutions.
 
 | Endpoint under /v1 | Purpose |
 |---|---|
@@ -206,7 +261,7 @@ Supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks an
 | POST /assets | Upload raw JPEG or PNG bytes using the matching Content-Type, up to 10 MiB and 8192 px per side. Pass the returned ID as room |
 | GET /files/{id}/{name} | Fetch an artifact listed in files. Byte ranges are supported |
 
-One video renders at a time. During editing, 3D rendering or packaging, the queue can start one additional job to prepare its script and narration if CPU is below 75%, GPU is below 70% and at least 5 GB is free. If GPU readings are unavailable, dispatch stays serial. Pausing stops new dispatch. Already active work can finish. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
+One video per renderer runs at a time. During editing, 3D rendering or packaging, the queue can start one additional job to prepare its script and narration if CPU is below 75%, GPU is below 70% and at least 5 GB is free. If GPU readings are unavailable, dispatch stays serial. Pausing stops new dispatch. Already active work can finish. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
 
 ## Optional notifications
 

@@ -142,7 +142,161 @@ test('A connected call receives discovery tools and a closed connection cannot b
     assert.equal((await post(path, offer, headers)).status, 200)
   assert.equal(sessions[0].delegation.responses.tools[0].name, 'fewzen_find')
   assert.equal(sessions[1].tools[1].name, 'fewzen_run')
+  for (const config of [sessions[0].delegation.responses, sessions[1]])
+    assert.ok(config.tools.some((t) => t.name === 'fewzen_project_email'))
   assert.doesNotMatch(JSON.stringify(sessions), /mcp-secret/)
   await post('/fewzen/close', JSON.stringify({ id }))
   assert.equal((await post('/live/session', offer, headers)).status, 403)
+})
+
+test('project email checks match companies, titles and aliases and avoid ambiguous or unsafe reads', async () => {
+  const calls = []
+  const workspaces = [
+    {
+      id: 'one',
+      company: 'Example Co',
+      name: 'Knowledge Discovery',
+      aliases: ['Ex Co'],
+      contacts: ['private'],
+    },
+  ]
+  let readable = true
+  const connect = () =>
+    discover('mock-bearer', async (_, opts) => {
+      const { method, id, params } = JSON.parse(opts.body)
+      if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+      const reply = (result) => Response.json({ jsonrpc: '2.0', id, result })
+      if (method === 'initialize') return reply({ protocolVersion: '2025-06-18' })
+      if (method === 'tools/list')
+        return reply({
+          tools: ['get_workspace_guide', 'list_workspaces', 'list_project_communications'].map((name) => ({
+            name,
+            annotations: { readOnlyHint: readable },
+          })),
+        })
+      calls.push(params)
+      return reply({
+        structuredContent:
+          params.name === 'list_project_communications'
+            ? {
+                emails: Array(100).fill({
+                  from: 'client',
+                  subject: 'Decision needed',
+                  snippet: 'x'.repeat(500),
+                }),
+                events: ['private'],
+              }
+            : { workspaces },
+      })
+    })
+  const client = await connect()
+  const check = (project) => client.invoke('fewzen_project_email', { project })
+  for (const name of ['EXAMPLE co.', 'Knowledge discovery', 'Ex-Co']) {
+    const r = await check(name)
+    assert.equal(r.ok, true)
+    assert.equal(r.workspace.company, 'Example Co')
+    assert.equal(r.workspace.contacts, undefined)
+    assert.deepEqual(calls.at(-1), { name: 'list_project_communications', arguments: { workspaceId: 'one' } })
+    assert.equal(r.data.events, undefined)
+    assert.ok(r.data.omitted > 0)
+    assert.equal(r.data.omitted + r.data.messages.length, 100)
+  }
+  workspaces.push({ id: 'two', company: 'Example Co', name: 'Other' })
+  const before = calls.length
+  for (const name of ['Example Co', 'Knowledge', 'unknown', '']) assert.equal((await check(name)).ok, false)
+  readable = false
+  assert.equal((await (await connect()).invoke('fewzen_project_email', { project: 'Other' })).ok, false)
+  assert.ok(calls.slice(before).every((c) => c.name !== 'list_project_communications'))
+})
+
+test('approvals are fixed at connection time and scoped to that connection', async (t) => {
+  const executed = []
+  const mock = async (_, opts) => {
+    const { method, id, params } = JSON.parse(opts.body)
+    const reply = (result) => Response.json({ jsonrpc: '2.0', id, result })
+    if (method === 'initialize') return reply({ protocolVersion: '2025-06-18' })
+    if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (method === 'tools/list')
+      return reply({
+        tools: [
+          'get_workspace_guide',
+          'save_activity_note',
+          'save_task',
+          'start_time_entry',
+          'stop_time_entry',
+          'delete_task',
+          'send_project_email',
+          'future_action',
+        ].map((name) => ({ name, annotations: { readOnlyHint: false, destructiveHint: true } })),
+      })
+    if (params.name !== 'get_workspace_guide') executed.push(params.name)
+    return reply({ structuredContent: { done: true } })
+  }
+  const sessions = []
+  const server = await start(
+    0,
+    null,
+    routes(
+      async () => 'test',
+      async (url, opts) => {
+        const live = url.endsWith('/sessions')
+        sessions.push(live ? JSON.parse(opts.body).session : JSON.parse(opts.body.get('session')))
+        return live ? Response.json({ transport: { sdp: 'v=0' } }) : new Response('v=0')
+      },
+      async () => 'test-mcp-key',
+      (key, _, level) => discover(key, mock, level),
+    ),
+  )
+  t.after(() => server.close())
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const post = (path, body) =>
+    fetch(origin + '/fewzen/' + path, {
+      method: 'POST',
+      headers: { origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  for (const level of ['invalid', '__proto__', null, ['automatic']])
+    assert.equal((await post('connect', { level })).status, 400)
+  const connect = async (level) => (await post('connect', { level })).json()
+  const review = await connect(),
+    pa = await connect('pa'),
+    automatic = await connect('automatic')
+  assert.equal(review.level, 'review')
+  const run = async (id, name) =>
+    (
+      await post('invoke', {
+        id,
+        method: 'fewzen_run',
+        level: 'automatic',
+        params: { name, arguments_json: '{}' },
+      })
+    ).json()
+  assert.ok((await run(review.id, 'save_activity_note')).approval)
+  for (const name of ['send_project_email', 'delete_task', 'future_action'])
+    assert.ok((await run(pa.id, name)).approval)
+  assert.deepEqual(executed, [])
+  for (const name of ['save_activity_note', 'save_task', 'start_time_entry', 'stop_time_entry'])
+    assert.equal((await run(pa.id, name)).autoApproved, 'pa')
+  assert.equal((await run(automatic.id, 'send_project_email')).autoApproved, 'automatic')
+  assert.equal((await run(automatic.id, 'delete_task')).autoApproved, 'automatic')
+  assert.deepEqual(executed, [
+    'save_activity_note',
+    'save_task',
+    'start_time_entry',
+    'stop_time_entry',
+    'send_project_email',
+    'delete_task',
+  ])
+  for (const path of ['matthew', 'session']) {
+    const r = await fetch(origin + '/live/' + path, {
+      method: 'POST',
+      headers: { origin, 'Content-Type': 'application/sdp', 'X-Fewzen-Session': pa.id },
+      body: offer,
+    })
+    assert.equal(r.status, 200)
+  }
+  for (const config of [...sessions, sessions[1].delegation.responses])
+    assert.match(config.instructions, /automatically allows saving activity notes/)
+  await post('close', { id: automatic.id })
+  assert.equal((await post('invoke', { id: automatic.id })).status, 403)
 })

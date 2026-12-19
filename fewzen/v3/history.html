@@ -166,6 +166,7 @@
     <div>
       <video controls playsinline preload="metadata"></video>
       <div id="metrics"></div>
+      <p id="cost"></p>
       <small>Local rendering · frames per second</small><canvas width="900" height="100"></canvas>
       <div class="links" id="links"></div>
       <p id="note">
@@ -182,6 +183,37 @@
     </div>
   </section>
   <script type="module">
+    // Standard USD rates, 2026-12-19. https://developers.openai.com/api/docs/pricing
+    // This lab sends audio only. Limit estimates to verified short-context Luna calls.
+    function estimateCost(model, events) {
+      if (model === 'Local test') return 'Local test · No OpenAI charges'
+      const missing = 'OpenAI estimate unavailable · Missing usage or unsupported pricing'
+      const usage = events.findLast(e => e.type === 'session.closed')?.usage
+      if (model !== 'Cedar · GPT-Live 1.2' || !usage) return missing
+      const { active_seconds: active, paused_seconds: paused } = usage
+      const valid = n => Number.isFinite(n) && n >= 0
+      if (!valid(active) || !valid(paused)) return missing
+      const voice = (active * 0.05 + paused * 0.02) / 60
+      const requests = events.filter(e => e.type === 'delegation')
+      if (requests.length < events.filter(e => e.type === 'session.delegation.created').length) return missing
+      let backend = 0
+      for (const { usage: u } of requests) {
+        const d = u?.input_tokens_details
+        const cached = d?.cached_tokens
+        const writes = d?.cache_write_tokens ?? 0
+        const longWrites = d?.cache_write_tokens_details?.ttl_12h_tokens ?? 0
+        const ordinary = u?.input_tokens - cached - writes
+        if (![ordinary, cached, writes - longWrites, longWrites, u?.output_tokens].every(valid) ||
+            u.input_tokens > 32000) return missing
+        backend += (ordinary * 0.10 + cached * 0.01 + (writes - longWrites) * 0.125 +
+          longWrites * 0.25 + u.output_tokens * 0.50) / 1e6
+      }
+      const usd = n => '$' + n.toFixed(4)
+      return 'Estimated OpenAI cost ' + usd(voice + backend) + ' USD · GPT-Live ' + usd(voice) +
+        ' (' + active + 's active, ' + paused + 's standby) · GPT-6 Luna ' + usd(backend) +
+        ' · Standard rates as of 19 Dec 2026'
+    }
+
     const $ = (id) => document.getElementById(id),
       video = document.querySelector('video')
     const el = (tag, text) => {
@@ -310,7 +342,9 @@
                 ? 'Complete'
                 : 'Failed'
               : type === 'approval'
-                ? e.approve
+                ? e.automatic
+                  ? 'Auto-approved · ' + e.level
+                  : e.approve
                   ? 'Approved'
                   : 'Declined'
                 : type
@@ -358,6 +392,7 @@
             gaps.push(transcript[i].start - transcript[i - 1].end)
         const mean = (a) => a.reduce((s, n) => s + n, 0) / a.length
         const positive = gaps.filter((n) => n >= 0)
+        $('cost').textContent = estimateCost(m.model, events)
         $('metrics').replaceChildren()
         for (const [label, value] of [
           ['Mean fps', perf.length ? mean(perf.map((e) => e.fps)).toFixed(1) : '—'],

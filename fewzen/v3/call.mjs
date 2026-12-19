@@ -1,40 +1,14 @@
 import { record } from './record.mjs'
 import { connectTools } from './actions.mjs'
-import * as T from 'three'
-import { portrait } from './portrait.mjs'
 import { perform, planPerformance } from './performance.mjs'
 import { analyse, browAccents, browPose } from './speech.mjs'
 import { detector, loadVisemes, speechMotion } from './visemes.mjs'
 
 const $ = (id) => document.getElementById(id)
-const renderer = new T.WebGLRenderer({
-  canvas: $('view'),
-  antialias: true,
-  powerPreference: 'high-performance',
-})
-renderer.setSize(1920, 1080, false)
-const scene = new T.Scene()
-const camera = new T.OrthographicCamera(-3.83, 3.83, 2.155, -2.155, 0.01, 50)
-camera.position.set(0, -0.31, 8.96)
-camera.lookAt(0, -0.31, 0)
-const [person, model, room, config] = await Promise.all([
-  portrait(),
-  loadVisemes(),
-  new T.TextureLoader().loadAsync('/room.png'),
-  fetch('/live/status').then((r) => r.json()),
-])
-room.colorSpace = T.SRGBColorSpace
-scene.background = room
-scene.add(person.root, new T.HemisphereLight(0xfffafa, 0xfff6ef, 2.94))
-for (const [x, y, z, color, power] of [
-  [-4, 5, 4, 0xfff6ec, 0.32],
-  [3, 1, 2, 0xeaf2ff, 0.21],
-  [2, 3, -4, 0xffedd5, 0.36],
-]) {
-  const light = new T.DirectionalLight(color, power)
-  light.position.set(x, y, z)
-  scene.add(light)
-}
+const config = await fetch('/live/status').then((r) => r.json())
+let model,
+  render,
+  ready = false
 const delay = 0.12
 let active = null,
   hinge = 0,
@@ -57,8 +31,10 @@ function draw(now) {
     plan,
     beats.map((b) => ({ at: time - t + b.hop / 100, weight: b.strength, rise: 0 })),
   )
-  person.update(state, now / 1000)
-  renderer.render(scene, camera)
+  if (!render({ state, time: now / 1000 })) {
+    requestAnimationFrame(draw)
+    return
+  }
   if (job && job.first != null) {
     job.count++
     job.maxJaw = Math.max(job.maxJaw, shape[0])
@@ -74,25 +50,127 @@ function draw(now) {
   }
   requestAnimationFrame(draw)
 }
-requestAnimationFrame(draw)
 $('mcp').checked = config.fewzen
 $('activity').textContent = config.fewzen
-  ? 'Requested data goes to OpenAI · changes require approval'
+  ? 'Requested data goes to OpenAI'
   : 'Add FEWZEN_MCP_KEY to .env and refresh'
+const level = $('approvalLevel')
+const approvalHelp = {
+  review: 'Reads run immediately. Review each change before it runs.',
+  pa: 'Matthew can save activity notes, create or replace tasks and start or stop timers without a click. Other changes require approval. Applies to this call only.',
+  automatic:
+    'All available actions run without a click, including sending emails, deleting records and changing access. Anyone Matthew hears could trigger them. Applies to this call only.',
+}
+function showApprovals() {
+  const enabled = $('mcp').checked
+  level.disabled = !!active || !enabled
+  $('approvalHelp').textContent = enabled
+    ? (active ? 'Locked for this session. ' : 'Choose before starting. ') + approvalHelp[level.value]
+    : 'Connect Fewzen MCP to enable session approvals.'
+  $('approvalHelp').style.color = level.value === 'automatic' ? '#ffb899' : ''
+}
+level.value = 'review'
+level.onchange = showApprovals
+$('mcp').onchange = () => {
+  level.value = 'review'
+  showApprovals()
+}
+showApprovals()
 function ui(state, note = '') {
+  showApprovals()
   $('retain').disabled = !!active
   $('mcp').disabled = !!active || !config.fewzen
   $('state').textContent = state
   $('status').textContent = note
-  $('start').disabled = !!active || !config.enabled
-  $('demo').disabled = $('model').disabled = !!active
+  $('start').disabled = !ready || !!active || !config.enabled
+  $('model').disabled = !!active
   $('stop').hidden = !active
   $('mute').hidden = !active?.mic
 }
-ui(
-  'Ready',
-  config.enabled ? 'Choose a model or run the local test.' : 'Set OPENAI_API_KEY in .env and reload.',
-)
+function progress(text) {
+  $('phase').textContent = text
+}
+
+function reveal() {
+  if (ready) return
+  ready = true
+  $('stage').classList.add('online')
+  $('stage').setAttribute('aria-busy', 'false')
+  ui(
+    'Ready',
+    config.enabled ? 'Choose your voice and session settings.' : 'Set OPENAI_API_KEY in .env and reload.',
+  )
+}
+
+function failed(error) {
+  console.error(error)
+  ready = false
+  $('stage').classList.remove('online')
+  $('stage').classList.add('failed')
+  $('stage').setAttribute('aria-busy', 'false')
+  $('retry').hidden = false
+  progress('Could not load the 3D model')
+  if (active) finish(active, 'Model unavailable')
+  else ui('Model unavailable')
+}
+
+async function prepareStage() {
+  const canvas = $('view')
+  if (!canvas.transferControlToOffscreen || !window.Worker) {
+    const { build } = await import('./stage.mjs')
+    const paint = await build(canvas, progress)
+    return (data) => {
+      paint(data)
+      if (!ready) requestAnimationFrame(reveal)
+      return true
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const worker = new Worker('/stage.mjs', { type: 'module' })
+    let pending = false,
+      running = false
+    const fail = (error) => {
+      worker.terminate()
+      if (running) failed(error)
+      else reject(error)
+    }
+    worker.onerror = fail
+    worker.onmessage = ({ data }) => {
+      if (data.listening) {
+        const offscreen = canvas.transferControlToOffscreen()
+        worker.postMessage({ canvas: offscreen }, [offscreen])
+      }
+      if (data.error) return fail(Error(data.error))
+      if (data.progress) progress(data.progress)
+      if (data.ready) {
+        running = true
+        resolve((frame) => {
+          // Never enqueue stale facial poses while the GPU is busy.
+          if (pending) return false
+          pending = true
+          worker.postMessage(frame)
+          return true
+        })
+      }
+      if (data.frame) {
+        pending = false
+        if (!ready) requestAnimationFrame(reveal)
+      }
+    }
+  })
+}
+
+$('retry').onclick = () => location.reload()
+ui('Loading Matthew…', 'You can choose your voice and approval level now.')
+Promise.all([prepareStage(), loadVisemes()])
+  .then(([paint, visemes]) => {
+    render = paint
+    model = visemes
+    tick = performance.now()
+    requestAnimationFrame(draw)
+  })
+  .catch(failed)
+
 function receive(job, track) {
   const ctx = job.ctx
   const stream = new MediaStream([track])
@@ -142,14 +220,17 @@ function attach(job, source, remote = {}) {
 function finish(job, message = 'Ended') {
   if (active !== job) return
   active = null
-  if (!['Ended', 'Local test complete'].includes(message)) job.journal?.log('error', { message })
+  if (job.approvalLevel) {
+    level.value = 'review'
+    showApprovals()
+  }
+  if (message !== 'Ended') job.journal?.log('error', { message })
   clearTimeout(job.timeout)
   clearTimeout(job.end)
   job.journal?.finish(message, { frames: job.count, peakJaw: job.maxJaw, visemes: job.mouth.events.length })
   job.abort.abort()
   job.mic?.getTracks().forEach((t) => t.stop())
   job.peer.close()
-  job.other?.close()
   if (job.audio?.pull) job.audio.pull.srcObject = null
   job.voice?.stop()
   job.ctx.close()
@@ -204,35 +285,7 @@ async function describe(peer) {
     })
   return peer.localDescription
 }
-async function loopback(job) {
-  const { ctx, peer } = job
-  const sample = await fetch('/sample.wav').then((r) => {
-    if (!r.ok) throw Error('Missing local recording')
-    return r.arrayBuffer()
-  })
-  const clip = ctx.createBufferSource()
-  clip.buffer = await ctx.decodeAudioData(sample)
-  if (active !== job) return
-  const out = ctx.createMediaStreamDestination()
-  clip.connect(out)
-  const other = (job.other = new RTCPeerConnection())
-  other.addTrack(out.stream.getAudioTracks()[0], out.stream)
-  peer.addTransceiver('audio', { direction: 'recvonly' })
-  await other.setRemoteDescription(await describe(peer))
-  await peer.setRemoteDescription(await describe(other))
-  peer.onconnectionstatechange = () => {
-    if (active !== job || peer.connectionState !== 'connected' || job.started) return
-    job.started = true
-    clearTimeout(job.timeout)
-    ui('Local WebRTC test')
-    clip.onended = () => {
-      job.end = setTimeout(() => finish(job, 'Local test complete'), 450)
-    }
-    clip.start(ctx.currentTime + 0.3)
-  }
-  peer.onconnectionstatechange()
-}
-async function connect(demo) {
+async function connect() {
   if (active) return
   const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
   const peer = new RTCPeerConnection()
@@ -245,8 +298,9 @@ async function connect(demo) {
     beats: [],
     maxJaw: 0,
     count: 0,
-    local: !demo && $('model').value === 'matthew',
-    live: !demo && $('model').value === 'session',
+    approvalLevel: $('mcp').checked ? level.value : null,
+    local: $('model').value === 'matthew',
+    live: $('model').value === 'session',
   })
   ui('Connecting…')
   job.timeout = setTimeout(() => finish(job, 'Connection timed out'), 35000)
@@ -262,22 +316,15 @@ async function connect(demo) {
     await ctx.audioWorklet.addModule('/tap.mjs')
     if (active !== job) return
     $('recordState').textContent = 'Recording off'
+    if (job.local) warmVoice()
     if ($('retain').checked) {
-      job.journal = await record(
-        job,
-        demo ? 'Local test' : $('model').selectedOptions[0].text,
-        !demo && $('mcp').checked,
-      )
+      job.journal = await record(job, $('model').selectedOptions[0].text, !!job.approvalLevel)
       if (active !== job) {
         job.journal.finish('Cancelled', {})
         return
       }
     }
-    if (demo) {
-      job.journal?.attach()
-      return await loopback(job)
-    }
-    if ($('mcp').checked) {
+    if (job.approvalLevel) {
       ui('Discovering Fewzen tools…')
       job.tools = await connectTools(job)
       if (active !== job) return
@@ -333,8 +380,13 @@ async function connect(demo) {
     finish(job, e.name === 'NotAllowedError' ? 'Microphone access declined' : e.message)
   }
 }
-$('demo').onclick = () => connect(true)
-$('start').onclick = () => connect(false)
+function warmVoice() {
+  fetch('/speak/warm', { method: 'POST' }).catch(() => {})
+}
+$('model').onchange = () => {
+  if ($('model').value === 'matthew') warmVoice()
+}
+$('start').onclick = connect
 
 // Use OpenAI for understanding and text. Only the local worker reads the voice reference.
 function localSpeech(ctx, input, note) {

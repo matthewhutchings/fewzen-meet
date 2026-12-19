@@ -1,6 +1,6 @@
 // Hair is a separate volume in the head's registered pixel coordinates.
 // The crown is wider at the curled front and falls away into a close taper above each ear.
-import * as T from 'three'
+import { T, surfaceCanvas } from './graphics.mjs'
 const { sin, cos, PI, abs, min, max, pow, exp } = Math
 const mix = (a, b, t) => a + (b - a) * t
 const clamp = (t) => max(0, min(1, t))
@@ -111,7 +111,7 @@ export function rearPixel(image, x, y, k) {
   return sample(image.data, u, v, k)
 }
 function atlas(front, views, details) {
-  const c = document.createElement('canvas')
+  const c = surfaceCanvas()
   c.width = 3072
   c.height = 896
   const ctx = c.getContext('2d'),
@@ -366,7 +366,7 @@ function locks(skull) {
   let seed = 97243
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const signed = () => 2 * random() - 1
-  const c = document.createElement('canvas')
+  const c = surfaceCanvas()
   c.width = 1024
   c.height = 512
   const pen = c.getContext('2d')

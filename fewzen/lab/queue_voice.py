@@ -18,7 +18,7 @@ def serve():
                 source = folder / 'script.json'
                 script = json.loads(source.read_text())
                 # Re-read the reference and isolate per-job timing and language settings.
-                engine = Matthew(script.get('language', 'en'), direct=script.get('engine') == '3d', speech=script.get('speech'))
+                engine = Matthew(script.get('language', 'en'), direct=script.get('engine') in ('3d', 'neural'), speech=script.get('speech'))
                 if previous and (previous.language, previous.digest, previous.generator) == (engine.language, engine.digest, engine.generator):
                     engine.model = previous.model
                     engine.guide = previous.guide

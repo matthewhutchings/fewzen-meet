@@ -6,7 +6,7 @@ import { detailedSkin } from './skin.mjs'
 import { articulation } from './speech.mjs'
 import { hair, backTone, rearPixel } from './hair.mjs'
 // Portrait-specific registration in pixels. Coordinates are relative to the face crop.
-import * as T from 'three'
+import { T, loadImage, loadTexture, surfaceCanvas } from './graphics.mjs'
 const { min, max, cos, sin, PI, abs, exp } = Math
 const clamp = (x) => min(1, max(0, x))
 const ease = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
@@ -89,28 +89,30 @@ export function blinkAt(t, side) {
   }
   return 0
 }
-export async function portrait() {
+export async function portrait(progress = () => {}) {
   const [data, map, left, right, speech, details] = await Promise.all([
     fetch('/mesh.json').then((r) => r.json()),
-    ...[4, 5, 1, 2].map((i) => new T.TextureLoader().loadAsync('/view' + i + '.png')),
+    ...[4, 5, 1, 2].map((i) => loadTexture('/view' + i + '.png')),
     fetch('/details')
       .then((r) => r.json())
       .then(async (files) =>
         Object.fromEntries(
           await Promise.all(
             Object.entries(files).map(async ([key, url]) => {
-              const img = await new T.ImageLoader().loadAsync(url)
-              const canvas = document.createElement('canvas')
+              const img = await loadImage(url)
+              const canvas = surfaceCanvas()
               canvas.width = img.width
               canvas.height = img.height
               const ctx = canvas.getContext('2d')
               ctx.drawImage(img, 0, 0)
-              return [key, ctx.getImageData(0, 0, img.width, img.height)]
+              img.close?.()
+              return [key, ctx.getImageData(0, 0, canvas.width, canvas.height)]
             }),
           ),
         ),
       ),
   ])
+  progress('Building facial geometry')
   for (const tex of [left, right, speech]) {
     tex.colorSpace = T.SRGBColorSpace
     tex.anisotropy = 8
@@ -401,7 +403,7 @@ export async function portrait() {
   // curved corneas, with a separate chart so the lashes stay on the lids.
   let iris = skin
   if (faceReference) {
-    const strip = document.createElement('canvas')
+    const strip = surfaceCanvas()
     strip.width = 760
     strip.height = 140
     strip.getContext('2d').putImageData(faceReference, -190, -475)
@@ -514,7 +516,7 @@ export async function portrait() {
     for (const top of [true, false]) {
       // Calibrated socket tones, from temporal to nasal. Sample fine skin
       // relief below each eye, avoiding the lashes and iris in the portrait.
-      const chart = document.createElement('canvas')
+      const chart = surfaceCanvas()
       if (top && macro) upperSkin(chart)
       else {
         chart.width = 385
@@ -827,7 +829,7 @@ export async function portrait() {
     return [side === 1 ? h : 510 - h, ty]
   }
   function pixels(tex) {
-    const c = document.createElement('canvas')
+    const c = surfaceCanvas()
     c.width = 1122
     c.height = 1402
     const ctx = c.getContext('2d')
@@ -837,7 +839,7 @@ export async function portrait() {
   const views = [pixels(left), pixels(right)]
   // Blend the visible cheeks into the corresponding calibrated three-quarter view
   // where the frontal camera is grazing the surface.
-  const faceCanvas = document.createElement('canvas')
+  const faceCanvas = surfaceCanvas()
   faceCanvas.width = 1122
   faceCanvas.height = 1402
   const faceCtx = faceCanvas.getContext('2d')
@@ -901,7 +903,7 @@ export async function portrait() {
   facialMesh.material.map.colorSpace = T.SRGBColorSpace
   facialMesh.material.map.anisotropy = 8
   refineLips(facialMesh, coords)
-  const chart = document.createElement('canvas')
+  const chart = surfaceCanvas()
   chart.width = 2160
   chart.height = 420
   const pen = chart.getContext('2d'),
@@ -996,7 +998,7 @@ export async function portrait() {
     )
     panels.push(rearMesh)
     // Bake a separate chart for each half using the same posterior field.
-    const rear = document.createElement('canvas')
+    const rear = surfaceCanvas()
     rear.width = 865
     rear.height = 481
     const brush = rear.getContext('2d'),
@@ -1162,7 +1164,7 @@ export async function portrait() {
     )
     // The pinna folds back on itself. Use a separate chart on its reverse
     // to keep the canal and cartilage highlights on the front only.
-    const earMap = document.createElement('canvas')
+    const earMap = surfaceCanvas()
     earMap.width = 481
     earMap.height = 385
     const earCtx = earMap.getContext('2d'),
@@ -1391,7 +1393,7 @@ export async function portrait() {
     },
     neckSkin,
   )
-  const cloth = document.createElement('canvas')
+  const cloth = surfaceCanvas()
   cloth.width = 2457
   cloth.height = 1001
   const brush = cloth.getContext('2d'),
@@ -1574,6 +1576,7 @@ export async function portrait() {
       }),
     )
   }
+  progress('Adding hair and brows')
   const groom = hair(skull, front, views, details)
   const strands = strandGroom(skull, facialMesh, panels)
   facialMesh.receiveShadow = true

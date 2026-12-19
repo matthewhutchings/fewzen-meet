@@ -1,6 +1,6 @@
 // Upper-body shot. Dimensions in portrait pixels, with +Y up and +Z towards the lens.
 // The upper arms are inside the sleeve silhouette. Elbows stay below the crop.
-import * as T from 'three'
+import { T } from './graphics.mjs'
 const clamp = (x) => Math.max(0, Math.min(1, x))
 const ease = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 const Y = new T.Vector3(0, 1, 0)

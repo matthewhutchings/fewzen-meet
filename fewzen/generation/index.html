@@ -285,6 +285,24 @@
         display: none;
       }
     }
+    #gpuBox {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 20px;
+      margin-bottom: 22px;
+      background: var(--card);
+    }
+    #gpuBox b {
+      color: var(--green);
+    }
+    #gpuBox small {
+      display: block;
+      margin: 3px 0;
+    }
+    #gpuBox select {
+      width: auto;
+      margin: 0;
+    }
   </style>
   <main>
     <header>
@@ -295,6 +313,21 @@
       </nav>
     </header>
     <h1>Generation studio</h1>
+    <aside id="gpuBox" class="row">
+      <div>
+        <b id="gpuStatus">RunPod · Checking</b><small id="gpuInfo"></small
+        ><small id="gpuError" role="alert"></small>
+      </div>
+      <div class="actions" id="gpuControls" hidden>
+        <select aria-label="GPU time limit" id="hours">
+          <option value="0.5">30 min · $0.45 max</option>
+          <option value="1">1 hour · $0.89 max</option>
+          <option value="2">2 hours · $1.78 max</option>
+        </select>
+        <button type="button" id="startGPU">Start GPU</button
+        ><button type="button" id="stopGPU" hidden>Stop GPU</button>
+      </div>
+    </aside>
     <div class="grid">
       <form id="create">
         <div class="row">
@@ -305,7 +338,12 @@
         <section id="simple">
           <label>Title<input id="title" placeholder="Untitled film" maxlength="160" /></label>
           <div class="pair">
-            <label>Preset<select id="preset"></select></label
+            <label
+              >Worker<select id="worker">
+                <option value="hybrid" selected>Mac voice · RunPod video</option>
+                <option value="local">Local · Mac</option>
+                <option value="runpod">Cloud · RunPod</option>
+              </select></label
             ><label
               >Generate<select id="mode">
                 <option value="video">Full video</option>
@@ -313,6 +351,46 @@
                 <option value="script">Script only</option>
               </select></label
             >
+          </div>
+          <label id="presetRow">Preset<select id="preset"></select></label>
+          <div id="hybridFields" hidden>
+            <div class="pair">
+              <label
+                >Neural camera<select id="neuralCamera">
+                  <option value="edited">Edited · cuts at pauses</option>
+                  <option value="cinematic">Cinematic · slow push</option>
+                  <option value="fixed">Fixed</option>
+                  <option value="both">Edited and fixed</option>
+                </select></label
+              >
+              <label
+                >Background<select id="neuralBackground">
+                  <option value="studio">Office or uploaded room</option>
+                  <option value="transparent">Transparent · ProRes MOV</option>
+                </select></label
+              >
+            </div>
+            <label
+              ><input type="checkbox" style="width: auto" id="neuralTracking" /> Stabilise framing on
+              Matthew</label
+            >
+          </div>
+          <div id="cloudFields" hidden>
+            <label id="profileRow"
+              >Cloud video<select id="cloudProfile">
+                <option value="wide">Neural wide · 1080p30</option>
+                <option value="studio">Neural square · 512px / 25 fps</option>
+                <option value="classic">Matthew 3D · 1080p30</option>
+              </select></label
+            >
+            <label id="framingRow"
+              >Framing<select id="framing">
+                <option value="medium">Medium</option>
+                <option value="close">Close</option>
+                <option value="wide">Wider</option>
+              </select></label
+            >
+            <small id="cloudNote"></small>
           </div>
         </section>
         <label
@@ -335,25 +413,33 @@
             <div class="pair">
               <label>Voice<input readonly value="Matthew" /></label
               ><label>Language<select id="language"></select></label>
-              <label>Voice engine<select id="generator">
-                <option value="voxcpm2">VoxCPM2</option>
-                <option value="classic">Classic · automatic by language</option>
-                <option value="omnivoice">OmniVoice</option>
-              </select></label>
-              <label>Audio mastering<select id="mastering">
-                <option value="standard">Standard · original mix</option>
-                <option value="studio">Studio · clearer speech</option>
-              </select></label>
-              <label>Delivery<select id="delivery">
-                <option value="conversational">Conversational</option>
-                <option value="presenter">Presenter</option>
-                <option value="storytelling">Storytelling</option>
-              </select></label>
-              <label>Takes per line<select id="takes">
-                <option value="1">One · fastest</option>
-                <option value="2">Best of two</option>
-                <option value="3">Best of three</option>
-              </select></label>
+              <label
+                >Voice engine<select id="generator">
+                  <option value="voxcpm2">VoxCPM2</option>
+                  <option value="classic">Classic · automatic by language</option>
+                  <option value="omnivoice">OmniVoice</option>
+                </select></label
+              >
+              <label
+                >Audio mastering<select id="mastering">
+                  <option value="standard">Standard · original mix</option>
+                  <option value="studio">Studio · clearer speech</option>
+                </select></label
+              >
+              <label
+                >Delivery<select id="delivery">
+                  <option value="conversational">Conversational</option>
+                  <option value="presenter">Presenter</option>
+                  <option value="storytelling">Storytelling</option>
+                </select></label
+              >
+              <label
+                >Takes per line<select id="takes">
+                  <option value="1">One · fastest</option>
+                  <option value="2">Best of two</option>
+                  <option value="3">Best of three</option>
+                </select></label
+              >
               <label>Portrait<select id="portrait"></select></label
               ><label>Engine<select id="engine"></select></label>
               <label>Mouth<select id="mouth"></select></label
@@ -363,9 +449,7 @@
                   <option value="software">Software · x264</option>
                   <option value="hardware">Hardware · Apple VideoToolbox</option>
                 </select></label
-              ><label id="profile" hidden>3D quality<select id="quality3d"></select></label
-              ><label>Priority<select id="priority"></select></label
-              ><label>Start after<input id="when" type="datetime-local" /></label>
+              ><label id="profile" hidden>3D quality<select id="quality3d"></select></label>
             </div>
             <div class="pair" id="acting" hidden>
               <label
@@ -383,12 +467,20 @@
               <label>Delivery<select id="style3d"></select></label>
               <label>Emotion<select id="emotion3d"></select></label>
               <label>Movement reference<select id="motionClip"></select></label>
-              <label>Posture<select id="posture"><option value="standing">Standing</option><option value="seated">Seated</option></select></label>
-              <label>Hand gestures<select id="hands"><option value="off">Off</option><option value="on">On · experimental</option></select></label>
-              <label>Intensity<input type="number" id="intensity" min="0" max="1" step=".01" /></label>
               <label
-                >Head movement<input type="number" id="headMovement" min="0" max="1" step=".01"
-              /></label>
+                >Posture<select id="posture">
+                  <option value="standing">Standing</option>
+                  <option value="seated">Seated</option>
+                </select></label
+              >
+              <label
+                >Hand gestures<select id="hands">
+                  <option value="off">Off</option>
+                  <option value="on">On · experimental</option>
+                </select></label
+              >
+              <label>Intensity<input type="number" id="intensity" min="0" max="1" step=".01" /></label>
+              <label>Head movement<input type="number" id="headMovement" min="0" max="1" step=".01" /></label>
               <label>Eye contact<input type="number" id="eyeContact" min="0" max="1" step=".01" /></label>
               <label>Motion seed<input type="number" min="0" max="4294967295" id="motionSeed" /></label>
             </div>
@@ -412,6 +504,10 @@
             /></label>
           </details>
         </section>
+        <div class="pair" id="schedule">
+          <label>Priority<select id="priority"></select></label
+          ><label>Start after<input id="when" type="datetime-local" /></label>
+        </div>
         <div id="message" role="alert"></div>
         <button class="primary" id="submit">Add to queue →</button>
       </form>
@@ -479,6 +575,7 @@
       $('camera').value = three ? 'edited' : 'both'
       cameraOptions()
       change()
+      $('room').closest('label').hidden = three
     }
     function speechOptions() {
       const english = $('language').value === 'en'
@@ -493,8 +590,53 @@
       speechOptions()
       profile()
     }
+    const hybrid = () => $('worker').value === 'hybrid'
+    const remote = () => $('worker').value === 'runpod'
+    function workerOptions() {
+      const cloud = remote(),
+        wide = $('cloudProfile').value === 'wide'
+      $('mode').querySelector('[value=script]').disabled = cloud
+      $('source').querySelector('[value=brief]').disabled = cloud
+      if (cloud && $('mode').value === 'script') $('mode').value = 'video'
+      if (cloud && $('source').value === 'brief') $('source').value = 'text'
+      const video = $('mode').value === 'video'
+      $('hybridFields').hidden = !hybrid() || !video
+      $('cloudFields').hidden = !cloud && !(hybrid() && video)
+      for (const id of ['portrait', 'engine', 'mouth', 'camera', 'encoder', 'quality3d'])
+        $(id).closest('label').hidden =
+          hybrid() ||
+          (id === 'quality3d' ? $('engine').value !== '3d' : id === 'encoder' && $('engine').value === '3d')
+      $('acting').hidden = $('posing').hidden = hybrid() || $('engine').value !== '3d'
+      $('room').disabled = hybrid()
+        ? !video || $('neuralBackground').value === 'transparent'
+        : $('engine').value === '3d'
+      $('room').closest('label').hidden = $('room').disabled
+      $('presetRow').hidden = cloud || hybrid()
+      $('profileRow').hidden = hybrid() || $('mode').value !== 'video'
+      $('framingRow').hidden = $('mode').value !== 'video' || (!hybrid() && !wide)
+      $('cloudNote').textContent = hybrid()
+        ? 'Mac narration goes to RunPod for a 640px portrait. This Mac finishes the 1080p30 video. Camera moves change framing only.'
+        : 'Matthew · English. ' +
+          ($('mode').value === 'video' && wide
+            ? '640px neural render enlarged to 1080p with motion interpolation. '
+            : '') +
+          'Scripts go to RunPod. Completed files stay on this Mac.'
+      change()
+    }
+    for (const id of ['worker', 'mode', 'cloudProfile', 'neuralBackground']) $(id).onchange = workerOptions
     function request() {
+      if (remote()) {
+        const obj = { worker: 'runpod', mode: $('mode').value, priority: $('priority').value }
+        if (obj.mode === 'video') {
+          obj.profile = $('cloudProfile').value
+          if (obj.profile === 'wide') obj.framing = $('framing').value
+        }
+        if ($('title').value.trim()) obj.title = $('title').value.trim()
+        if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
+        return obj
+      }
       const obj = {
+        worker: 'local',
         preset: $('preset').value,
         voice: {
           mastering: $('mastering').value,
@@ -506,6 +648,24 @@
         mode: $('mode').value,
         priority: $('priority').value,
         output: { camera: $('camera').value },
+      }
+      if (hybrid()) {
+        delete obj.preset
+        obj.language = $('language').value
+        delete obj.output
+        if (obj.mode === 'video') {
+          obj.worker = 'runpod'
+          obj.voiceWorker = 'local'
+          obj.camera = {
+            style: $('neuralCamera').value,
+            tracking: $('neuralTracking').checked,
+            framing: $('framing').value,
+          }
+          obj.output = { background: $('neuralBackground').value }
+        }
+        if ($('title').value.trim()) obj.title = $('title').value.trim()
+        if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
+        return obj
       }
       if ($('engine').value === '3d') {
         obj.output.quality = $('quality3d').value
@@ -543,21 +703,25 @@
           $('content').value = obj[mode] ?? obj.lines?.map((r) => r.line).join('\n') ?? ''
         } catch {}
       }
-      $('simple').hidden = $('settings').hidden = json
+      $('simple').hidden = $('schedule').hidden = json
+      $('settings').hidden = json || remote()
       $('content').classList.toggle('json', json)
       $('hint').textContent = json
         ? 'Edit the entire request, including individual line cues.'
-        : mode === 'brief'
-          ? 'Uses the local service catalogue and Ollama.'
-          : $('engine').value === '3d'
-            ? 'Up to 2,000 lines. Long sentences split at word boundaries.'
-            : 'Up to 30 lines, 210 characters each.'
+        : remote()
+          ? 'Up to 3,000 characters. Neural takes split at 260 characters. Each new line starts a take.'
+          : mode === 'brief'
+            ? 'Uses the local service catalogue and Ollama.'
+            : hybrid() || $('engine').value === '3d'
+              ? 'Up to 2,000 lines. Long sentences split at word boundaries.'
+              : 'Up to 30 lines, 210 characters each.'
       $('content').placeholder =
         mode === 'brief' ? 'Describe your audience and idea.' : 'Write a sentence per line.'
       if (json && previous !== 'json') {
         const obj = request(),
           text = $('content').value.trim()
-        if (previous === 'brief') obj.brief = text
+        if (remote() || (hybrid() && previous !== 'brief')) obj.text = text || 'Your first line.'
+        else if (previous === 'brief') obj.brief = text
         else
           obj.lines = (text || 'Your first line.')
             .split(/\n+/)
@@ -590,7 +754,7 @@
         const mode = $('source').value
         const obj =
           mode === 'json' ? JSON.parse($('content').value) : { ...request(), [mode]: $('content').value }
-        if (mode !== 'json' && $('room').files.length)
+        if (mode !== 'json' && !remote() && !$('room').disabled && $('room').files.length)
           obj.room = (await api('/v1/assets', $('room').files[0])).id
         await api('/v1/generations', obj)
         $('content').value = ''
@@ -621,11 +785,24 @@
         a.append(img)
         top.append(a)
       }
-      const date = new Date(j.scheduledAt > Date.now() ? j.scheduledAt : j.created).toLocaleString(
-        'en-GB',
-        { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
-      )
-      const meta = [j.mode, j.duration ? j.duration.toFixed(1) + 's' : j.priority, date].join(' · ')
+      const date = new Date(j.scheduledAt > Date.now() ? j.scheduledAt : j.created).toLocaleString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      const meta = [
+        j.worker === 'runpod' && j.voiceWorker === 'local'
+          ? j.recordingFrom
+            ? 'Saved voice · RunPod'
+            : 'Mac voice · RunPod'
+          : j.worker === 'runpod'
+            ? 'Cloud · ' + j.profile
+            : 'Local',
+        j.mode,
+        j.duration ? j.duration.toFixed(1) + 's' : j.priority,
+        date,
+      ].join(' · ')
       info.append(
         el('h3', j.title),
         el(
@@ -636,7 +813,9 @@
         ),
       )
       const details = [
-        j.speech?.delivery ? 'VoxCPM2 · ' + j.speech.delivery + (j.speech.takes > 1 ? ' · best of ' + j.speech.takes : '') : j.speech?.generator,
+        j.speech?.delivery
+          ? 'VoxCPM2 · ' + j.speech.delivery + (j.speech.takes > 1 ? ' · best of ' + j.speech.takes : '')
+          : j.speech?.generator,
         j.renderFps ? Number(j.renderFps).toFixed(1) + ' fps' : '',
         ...Object.entries(j.timings ?? {})
           .filter(([k]) => k !== 'draft')
@@ -652,7 +831,15 @@
         el(
           'span',
           j.position
-            ? 'Queued · ' + j.position
+            ? j.phase === 'compose'
+              ? 'Waiting for composition'
+              : j.phase === 'voice'
+                ? 'Waiting for narration'
+                : j.worker === 'runpod' && gpu.status !== 'online'
+                  ? j.stage.includes('Narration ready')
+                    ? j.stage
+                    : 'Waiting for GPU'
+                  : 'Queued · ' + j.position
             : j.status === 'running'
               ? j.stage +
                 ' ' +
@@ -681,7 +868,22 @@
         b.onclick = async () => {
           try {
             const path = '/v1/generations/' + j.id + '/' + op
-            if (op === 'input') return load(await api(path))
+            if (op === 'recording-copy') {
+              const obj = await api(path)
+              $('worker').value = 'hybrid'
+              $('mode').value = 'video'
+              workerOptions()
+              load(obj)
+              $('hint').textContent =
+                'Reuses the saved recording. A new performance sends narration to RunPod. Cinematic adds a slow push without 3D eye direction. Submit to queue this copy.'
+              return
+            }
+            if (op === 'input') {
+              const obj = await api(path)
+              if (!obj.videoWorker) obj.worker ??= j.worker
+              if (j.worker === 'runpod' && j.voiceWorker === 'local') obj.voiceWorker ??= 'local'
+              return load(obj)
+            }
             await api(path, {})
             await refresh()
           } catch (e) {
@@ -704,6 +906,7 @@
       if (j.status === 'paused') button('Resume', 'resume')
       if (['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
       if (['running', 'queued', 'paused'].includes(j.status)) button('Cancel', 'cancel')
+      if (j.status === 'completed' && j.canReuseRecording) button('Copy to RunPod', 'recording-copy')
       button('Edit copy', 'input')
       box.append(actions)
       if (j.files.bundle) {
@@ -714,8 +917,49 @@
       }
       return box
     }
+    let gpu = { status: 'offline' }
+    async function manageGPU(action) {
+      $('gpuError').textContent = ''
+      const btn = $(action + 'GPU')
+      btn.disabled = true
+      try {
+        await api('/v1/cloud/' + action, action === 'start' ? { hours: +$('hours').value } : {})
+        await refresh()
+      } catch (e) {
+        $('gpuError').textContent = e.message
+      } finally {
+        btn.disabled = false
+      }
+    }
+    $('startGPU').onclick = () => manageGPU('start')
+    $('stopGPU').onclick = () => manageGPU('stop')
+    function cloudStatus(data) {
+      gpu = data.cloud ?? { status: 'offline' }
+      const mac = location.hostname === '127.0.0.1'
+      const allocated = gpu.stopAt > Date.now()
+      const waiting = data.jobs.filter(
+        (j) => j.worker === 'runpod' && j.phase !== 'compose' && j.status === 'queued',
+      ).length
+      const label = gpu.status === 'online' && !gpu.wide ? 'loading neural models' : gpu.status
+      $('gpuStatus').textContent = 'RunPod · ' + label + (waiting ? ' · ' + waiting + ' waiting' : '')
+      $('gpuInfo').textContent =
+        gpu.detail ||
+        (allocated ? 'Stops by ' + new Date(gpu.stopAt).toLocaleTimeString() + ' · ' : '') +
+          (mac
+            ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
+            : 'Start the GPU on the Mac. Cloud jobs wait while offline.')
+      $('gpuControls').hidden = !mac
+      $('hours').hidden = $('startGPU').hidden = allocated || ['starting', 'stopping'].includes(gpu.status)
+      $('stopGPU').hidden = !allocated || ['starting', 'stopping'].includes(gpu.status)
+      $('stopGPU').disabled =
+        gpu.busy ||
+        data.jobs.some(
+          (j) => j.worker === 'runpod' && (!j.phase || j.phase === 'gpu') && j.status === 'running',
+        )
+    }
     async function refresh() {
       const data = await api('/v1/queue')
+      cloudStatus(data)
       $('status').textContent = 'Local worker online'
       const { resources: r, ...jobs } = data
       if (r)
@@ -753,7 +997,16 @@
     }
     async function boot() {
       caps = await api('/v1/capabilities')
-      for (const k of [...fields, 'motionClip', 'style3d', 'emotion3d', 'quality3d', 'camera', 'priority', 'preset']) {
+      for (const k of [
+        ...fields,
+        'motionClip',
+        'style3d',
+        'emotion3d',
+        'quality3d',
+        'camera',
+        'priority',
+        'preset',
+      ]) {
         for (const name of k === 'preset' ? Object.keys(caps.presets) : caps[k]) {
           const title =
             caps.languageLabels?.[name] ||
@@ -820,6 +1073,7 @@
       }
       $('preset').onchange = preset
       preset()
+      workerOptions()
       await refresh()
       setInterval(
         () =>

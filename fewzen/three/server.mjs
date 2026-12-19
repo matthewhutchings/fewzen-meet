@@ -23,6 +23,7 @@ export async function start(port = 8792, frames = null, extension = null) {
     'index.html',
     'lab.mjs',
     'portrait.mjs',
+    'graphics.mjs',
     'oral.mjs',
     'hands.mjs',
     'skin.mjs',
@@ -113,6 +114,11 @@ export async function start(port = 8792, frames = null, extension = null) {
         req.headers.origin === 'http://' + host
       )
         return await frames.receive(req, res)
+      if (path === '/speak/warm' && req.method === 'POST' && req.headers.origin === 'http://' + host) {
+        speech.warm()
+        res.writeHead(202)
+        return res.end()
+      }
       if (path === '/speak' && req.method === 'POST' && req.headers.origin === 'http://' + host)
         return await speech.speak(req, res)
       if (!['GET', 'HEAD'].includes(req.method)) {

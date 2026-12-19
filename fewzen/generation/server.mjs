@@ -10,6 +10,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { spec } from './spec.mjs'
+import { cloudManager } from './cloud.mjs'
+import { recordingCopy } from './routing.mjs'
 import { queue } from './queue.mjs'
 import { capabilities, presets, check, keys } from './options.mjs'
 
@@ -95,16 +97,7 @@ async function asset(req, home) {
       stdout.includes('format: ' + format) && dims.length === 2 && dims.every((n) => n > 0 && n <= 8192),
       'Invalid image or dimension over 8192',
     )
-    await run('sips', [
-      '-s',
-      'format',
-      'jpeg',
-      '-Z',
-      '3840',
-      tmp,
-      '--out',
-      join(home, 'assets', id + '.jpg'),
-    ])
+    await run('sips', ['-s', 'format', 'jpeg', '-Z', '3840', tmp, '--out', join(home, 'assets', id + '.jpg')])
     return { id }
   } catch (e) {
     if (e.status) throw e
@@ -124,7 +117,7 @@ export function subnet(address, prefix) {
   return clients
 }
 
-export async function start(home, port, address) {
+export async function start(home, port, address, cloud = null) {
   process.umask(0o077)
   await mkdir(join(home, 'assets'), { recursive: true })
   let clients
@@ -167,6 +160,17 @@ export async function start(home, port, address) {
         res.end(await readFile(new URL('./index.html', import.meta.url)))
         return
       }
+      if (read && path === '/v1/cloud') return send(cloud?.current() ?? { status: 'offline' })
+      if (post && ['/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {
+        check(localAddress === '127.0.0.1', 'Manage the GPU from the Mac dashboard', 403)
+        check(cloud, 'GPU management disabled', 503)
+        check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
+        const data = await json(req)
+        keys(data, ['hours'])
+        if (path.endsWith('/stop'))
+          check(!q.cloudRunning(), 'Wait for cloud jobs to finish or cancel them first', 409)
+        return send(path.endsWith('/start') ? cloud.start(data.hours) : cloud.stop(), 202)
+      }
       const idem = h['idempotency-key']
       let m
       if (read) {
@@ -195,6 +199,11 @@ export async function start(home, port, address) {
         if (path === '/v1/presets') return send(presets)
         if (path === '/v1/avatars') return send(capabilities.portrait)
         if (path === '/v1/voices') return send(capabilities.voice)
+        if ((m = path.match(/^\/v1\/generations\/([\w-]+)\/recording-copy$/))) {
+          const source = q.get(m[1])
+          check(source.status === 'completed' && source.result.files.audio, 'No saved narration')
+          return send(recordingCopy(source))
+        }
         if ((m = path.match(/^\/v1\/generations\/([\w-]+)(\/input)?$/))) {
           const j = q.get(m[1])
           return send(m[2] ? j.input : q.view(j))
@@ -226,10 +235,19 @@ export async function start(home, port, address) {
           const j = q.get(m[1])
           if (m[2] === 'regenerate') {
             check(data && typeof data === 'object' && !Array.isArray(data), 'Use a JSON object')
-            const input = { ...j.input }
+            const reuse =
+              data.recordingFrom === j.id ||
+              ((data.worker === 'runpod' || data.videoWorker === 'runpod') &&
+                !j.job.worker &&
+                j.status === 'completed' &&
+                j.result?.files?.audio &&
+                data.voiceWorker !== 'runpod' &&
+                !['text', 'brief', 'lines', 'voice'].some((k) => k in data))
+            const input = reuse ? recordingCopy(j) : { ...j.input }
+            if (reuse && data.camera) delete input.output
             delete input.scheduledAt
             if (['text', 'brief', 'lines'].some((k) => Object.hasOwn(data, k)))
-              for (const k of ['text', 'brief', 'lines']) delete input[k]
+              for (const k of ['text', 'brief', 'lines', 'recordingFrom']) delete input[k]
             return send(q.view(q.submit([{ ...input, ...data }], idem, j)[0]), 202)
           }
           return send(q.action(j, m[2]))
@@ -250,7 +268,7 @@ export async function start(home, port, address) {
     await new Promise((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok))
     if (lan)
       await new Promise((ok, fail) => lan.once('error', fail).listen(server.address().port, address, ok))
-    q = queue(home)
+    q = queue(home, { cloud })
   } catch (e) {
     lock.close()
     server.close()
@@ -278,7 +296,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (e.code !== 'ENOENT') throw e
       return ''
     }))
-  const service = await start(home, port, address.trim())
+  const service = await start(home, port, address.trim(), cloudManager())
   console.log('Fewzen generation studio · ' + service.url)
   if (service.lanUrl) console.log('LAN access without authentication · ' + service.lanUrl)
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close())

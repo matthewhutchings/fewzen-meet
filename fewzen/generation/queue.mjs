@@ -7,11 +7,12 @@ import { randomUUID, createHash } from 'node:crypto'
 import { fork } from 'node:child_process'
 import { join } from 'node:path'
 import { rmSync, mkdirSync, readFileSync, writeFileSync, openSync, closeSync, existsSync } from 'node:fs'
-import { resolveJob, check } from './options.mjs'
+import { resolveSubmission } from './routing.mjs'
+import { check } from './options.mjs'
 
 const rank = { high: 0, normal: 1, low: 2 }
 const order = (a, b) => rank[a.job.priority] - rank[b.job.priority] || a.order - b.order
-export function queue(root, { startWorker = fork, load = monitor() } = {}) {
+export function queue(root, { startWorker = fork, load = monitor(), cloud = null } = {}) {
   const pool = renderPool()
   const voice = voicePool()
   const active = new Map()
@@ -58,6 +59,20 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
     )
     return {
       id,
+      worker: j.job.worker ?? 'local',
+      voiceWorker: j.job.voiceWorker ?? j.job.worker ?? 'local',
+      recordingFrom: j.job.recordingFrom,
+      phase:
+        j.job.voiceWorker === 'local' && ['running', 'queued', 'paused'].includes(j.status)
+          ? !j.prepared
+            ? 'voice'
+            : j.rendered
+              ? 'compose'
+              : 'gpu'
+          : undefined,
+      canReuseRecording: !!(j.result?.files?.audio && j.result?.files?.timing),
+      profile: j.job.profile,
+      zoom: j.job.zoom,
       engine: script.engine,
       speech: j.job.speech ?? { generator: 'classic' },
       quality: j.job.quality,
@@ -101,8 +116,14 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
       }
     }
     const batch = items.map((input, i) => {
-      const job = resolveJob(input)
-      if (parent?.status === 'completed' && !job.brief && parent.result.files.timing) {
+      const job = resolveSubmission(input, get)
+      if (
+        !job.worker &&
+        !parent?.job.worker &&
+        parent?.status === 'completed' &&
+        !job.brief &&
+        parent.result.files.timing
+      ) {
         const { portrait, engine, mouth, title, source, ...audio } = job.script
         const original = parent.job.script
         if (
@@ -175,9 +196,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
   }
   async function sendPending() {
     if (notifying || stopping) return
-    const j = [...jobs.values()].find(
-      (j) => j.delivery?.status === 'pending' && j.delivery.at <= Date.now(),
-    )
+    const j = [...jobs.values()].find((j) => j.delivery?.status === 'pending' && j.delivery.at <= Date.now())
     if (!j) return
     notifying = true
     const delivery = j.delivery
@@ -200,11 +219,24 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
     const { at, priority, reference, review, captions, audio, reuseAudio, reuseVideo, ...recipe } = job
     return createHash('sha256').update(JSON.stringify(recipe)).digest('hex')
   }
+  const prepare = (j) => j.job.voiceWorker === 'local' && !j.prepared
+  const remote = (j) => j.job.worker === 'runpod' && !prepare(j) && !j.rendered
+  const localJobs = () => [...active.keys()].filter((j) => !remote(j))
+  const cloudRunning = () => [...active.keys()].some(remote)
   function tick() {
-    if (stopping || paused || active.size >= 2) return
-    const first = active.keys().next().value
-    if (first && (first.status !== 'running' || !canOverlap(first.stage, load.data))) return
-    const j = waiting()[0]
+    if (stopping) return
+    const candidates = waiting()
+    cloud?.touch(cloudRunning() || (!paused && candidates.some((j) => remote(j) && cloud.ready(j.job))))
+    if (paused) return
+    const locals = localJobs()
+    const first = locals[0]
+    const localReady =
+      locals.length < 2 && (!first || (first.status === 'running' && canOverlap(first.stage, load.data)))
+    const j = candidates.find((job) =>
+      remote(job)
+        ? !cloudRunning() && (cloud?.ready(job.job) || completed.has(cacheKey(job.job)))
+        : localReady,
+    )
     if (!j) return
     const folder = dir(j.id)
     const key = cacheKey(j.job)
@@ -217,16 +249,18 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
     }
     let fd
     try {
+      if (prepare(j)) recipe.prepareOnly = true
+      else if (remote(j) && recipe.voiceWorker === 'local') recipe.renderOnly = true
       mkdirSync(folder, { recursive: true })
       writeFileSync(join(folder, 'job.json'), JSON.stringify(recipe))
       fd = openSync(join(folder, 'worker.log'), 'a')
       Object.assign(j, {
         status: 'running',
         stage: 'Starting',
-        timings: {},
-        reuse: undefined,
-        started: Date.now(),
-        attempts: j.attempts + 1,
+        timings: j.prepared ? j.timings : {},
+        reuse: j.prepared ? j.reuse : undefined,
+        started: j.prepared ? j.started : Date.now(),
+        attempts: j.attempts + (j.prepared && !j.error ? 0 : 1),
         progress: 1,
         etaAt: undefined,
         renderFps: undefined,
@@ -265,7 +299,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
           if (child.connected) child.send({ error }, () => {})
         }
         if (message.videoSlot) {
-          if (active.keys().next().value === j) reply()
+          if (localJobs()[0] === j) reply()
           else {
             slot.release = reply
             report({ stage: 'Waiting for renderer', progress: 19 })
@@ -284,7 +318,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
       child.on('close', (code) => {
         control.abort()
         active.delete(j)
-        const next = active.values().next().value
+        const next = active.get(localJobs()[0])
         if (!stopping && next?.release) {
           next.release()
           delete next.release
@@ -299,7 +333,19 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
         }
         j.finished = Date.now()
         if (j.status === 'cancelling') j.status = 'cancelled'
-        else if (stopping && code !== 0) {
+        else if (code === 0 && recipe.renderOnly) {
+          j.rendered = true
+          j.status = 'queued'
+          j.progress = 76
+          delete j.finished
+        } else if (code === 0 && recipe.prepareOnly) {
+          j.prepared = true
+          if (existsSync(join(folder, '.cloud-done')) && existsSync(join(folder, 'portrait.mp4')))
+            j.rendered = true
+          j.status = 'queued'
+          j.progress = 16
+          delete j.finished
+        } else if (stopping && code !== 0) {
           j.status = 'queued'
           j.progress = 0
           delete j.finished
@@ -316,7 +362,12 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
             j.error = j.stage + ' failed. Check jobs/' + j.id + '/worker.log'
           }
         }
-        j.stage = j.status
+        j.stage =
+          j.prepared && j.status === 'queued'
+            ? j.rendered
+              ? 'Waiting for composition'
+              : 'Narration ready · Waiting for GPU'
+            : j.status
         if (j.status !== 'queued') notify(j)
         save(j)
         if (stopping) {
@@ -361,6 +412,10 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
         409,
       )
       j.status = 'queued'
+      if (op === 'retry') {
+        delete j.prepared
+        delete j.rendered
+      }
       j.progress = 0
       delete j.finished
       delete j.error
@@ -376,6 +431,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
   }, 500)
   return {
     get,
+    cloudRunning,
     view,
     submit,
     dir,
@@ -384,6 +440,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
       const list = waiting()
       return {
         paused,
+        cloud: cloud?.current() ?? { status: 'offline' },
         running: active.size > 0,
         workers: active.size,
         resources: { ...load.data, voiceResident: voice.loaded() },
@@ -399,6 +456,7 @@ export function queue(root, { startWorker = fork, load = monitor() } = {}) {
     close(done = () => {}) {
       onClose = done
       stopping = true
+      cloud?.close()
       void pool.close()
       clearInterval(timer)
       load.close()

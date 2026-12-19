@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en-GB">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," /><title>Matthew Live · Fewzen Cloud</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #0b1516;
+      color: #f6f9f3;
+      max-width: 1170px;
+      padding: 20px 4vw;
+      margin: auto;
+      font: 16px/1.48 system-ui;
+    }
+    header,
+    nav,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: -1px;
+      margin: 0;
+    }
+    strong,
+    a {
+      color: #c7fc9d;
+    }
+    small,
+    p,
+    footer {
+      font-size: 14px;
+      color: #afc5bc;
+    }
+    nav {
+      margin: 18px 0 10px;
+    }
+    button,
+    select {
+      background: #1c332f;
+      border: 1px solid #38584f;
+      color: inherit;
+      font: 600 14px system-ui;
+      border-radius: 24px;
+      padding: 12px 17px;
+      cursor: pointer;
+    }
+    #go {
+      background: #c7fc9d;
+      color: #13231d;
+      margin-left: auto;
+    }
+    #end {
+      background: #792e27;
+    }
+    button:disabled,
+    select:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    input {
+      accent-color: #c7fc9d;
+    }
+    section {
+      position: relative;
+      overflow: hidden;
+      border-radius: 18px;
+      background: radial-gradient(ellipse, #24483e, #0d201e);
+      margin: 16px 0;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16/9;
+      opacity: 0;
+    }
+    #idle {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      gap: 14px;
+      letter-spacing: 0.04em;
+      background: radial-gradient(#c0fca616 1px, transparent 1.3px) center/14px 14px;
+    }
+    #idle b {
+      font-size: 34px;
+      letter-spacing: -1px;
+    }
+    #idle b:before {
+      content: '';
+      display: block;
+      margin: 0 auto 16px;
+      width: 78px;
+      height: 46px;
+      background: repeating-linear-gradient(90deg, #c7fc9d 0px 4px, transparent 4px 9px);
+      clip-path: polygon(0 45%, 25% 18%, 50% 0, 75% 24%, 100% 40%, 100% 60%, 50% 100%, 0 56%);
+      animation: pulse 1s ease-in-out infinite alternate;
+    }
+    @keyframes pulse {
+      to {
+        transform: scaleY(0.5);
+      }
+    }
+    .online #idle {
+      display: none;
+    }
+    .online canvas {
+      opacity: 1;
+      animation: scan 1s ease both;
+    }
+    @keyframes scan {
+      from {
+        opacity: 0;
+        clip-path: inset(0 0 100%);
+        filter: saturate(0) brightness(1.5);
+      }
+      to {
+        opacity: 1;
+        clip-path: inset(0);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .online canvas,
+      #idle b:before {
+        animation: none;
+      }
+    }
+    #status {
+      background: #203331;
+      border-radius: 18px;
+      padding: 6px 14px;
+    }
+    #messages {
+      max-height: 240px;
+      overflow: auto;
+    }
+    #messages p {
+      margin: 8px 0;
+    }
+    dialog {
+      background: #172925;
+      color: white;
+      border: 1px solid #476454;
+      border-radius: 20px;
+      max-width: min(92vw, 600px);
+    }
+    pre {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      max-height: 50vh;
+      overflow: auto;
+    }
+    dialog::backdrop {
+      background: #000b;
+    }
+    a {
+      margin-right: 20px;
+    }
+    [aria-pressed='true'],
+    #enqueue {
+      background: #c7fc9d;
+      color: #13231d;
+    }
+    textarea,
+    article {
+      display: block;
+      background: #142725;
+      color: inherit;
+      border: 1px solid #38584f;
+      border-radius: 15px;
+      padding: 18px;
+      width: 100%;
+      margin: 12px 0;
+      font: inherit;
+      overflow-wrap: anywhere;
+    }
+    textarea {
+      min-height: 155px;
+      resize: vertical;
+    }
+    article button {
+      margin: 4px 6px 0 0;
+      padding: 8px 15px;
+    }
+    progress {
+      display: block;
+      accent-color: #c7fc9d;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+    video {
+      width: 100%;
+      border-radius: 16px;
+      max-height: 60vh;
+    }
+  </style>
+  <header>
+    <h1>Matthew <strong id="mode">Live</strong></h1>
+    <span id="status">Ready</span>
+  </header>
+  <nav>
+    <button id="talk" aria-pressed="true">Live conversation</button
+    ><button id="batch" aria-pressed="false">Video generation</button>
+  </nav>
+  <main id="studio" hidden>
+    <form id="create">
+      <label for="copy"><b>Matthew’s script</b> · English</label>
+      <textarea id="copy" maxlength="3000" required placeholder="Paste your script here…"></textarea>
+      <nav>
+        <select id="format" aria-label="Output">
+          <option value="video">3D video · 1080p / 30 fps</option>
+          <option id="wide" value="wide" hidden>Neural wide · 1080p30 upscaled · 260 characters</option>
+          <option id="neural" value="studio" hidden>
+            Neural trial · 512 × 512 / 25 fps · 260 characters
+          </option>
+          <option value="voice">Voice only · WAV</option></select
+        ><select hidden id="zoom" aria-label="Framing">
+          <option value="1.12">Medium</option>
+          <option value="1.27">Closer</option>
+          <option value="1">Wider</option></select
+        ><button id="enqueue">Add to queue</button><small id="notice" role="status"></small>
+      </nav>
+    </form>
+    <p>
+      One job runs at a time. Calls are unavailable while generating. Download your files before the pod stops
+      or the server restarts.
+    </p>
+    <video id="preview" hidden controls playsinline></video>
+    <h2>Generation queue</h2>
+    <div id="list"></div>
+  </main>
+  <div id="conversation">
+    <nav>
+      <label><input type="checkbox" id="mcp" checked /> Fewzen MCP</label>
+      <label
+        >Approvals
+        <select id="level">
+          <option value="review">Review changes</option>
+          <option value="pa">PA · Routine actions</option>
+          <option value="automatic">Hands-free · All actions</option>
+        </select></label
+      >
+      <label><input id="record" type="checkbox" /> Record</label>
+      <button id="go">Start conversation</button><button id="mute" hidden>Mute mic</button
+      ><button id="end" hidden>End</button>
+    </nav>
+    <small id="help"></small>
+    <section>
+      <canvas width="1920" height="1080"></canvas>
+      <div id="idle"><b>Matthew</b><small id="detail">Cloud voice and 3D video · RTX 4090</small></div>
+    </section>
+    <footer><span id="stats">1080p · Qwen / Whisper</span><span id="time"></span></footer>
+    <div id="messages" aria-live="polite"></div>
+    <div id="files"></div>
+    <p>
+      Audio and selected Fewzen data are processed on this private Runpod session. Only use automatic actions
+      with trusted speakers. Recording is optional and includes both voices and the avatar. Get consent before
+      recording and save downloads before leaving. Ending a call releases the session. GPU billing continues
+      until the pod stops.
+    </p>
+  </div>
+  <dialog id="confirm">
+    <form method="dialog">
+      <b id="name"></b>
+      <pre></pre>
+      <button value="no" autofocus>Decline</button> <button value="yes">Approve once</button>
+    </form>
+  </dialog>
+  <script type="module">
+    const $ = (id) => document.getElementById(id),
+      canvas = document.querySelector('canvas'),
+      ctx = canvas.getContext('2d')
+    const key = location.hash.slice(1) || sessionStorage.getItem('access')
+    if (key) {
+      history.replaceState(null, '', '/')
+      sessionStorage.setItem('access', key)
+    }
+    let job
+    let previous = '',
+      refreshing = false,
+      playing
+    function mode(batch) {
+      $('studio').hidden = !batch
+      $('conversation').hidden = batch
+      $('batch').setAttribute('aria-pressed', String(batch))
+      $('talk').setAttribute('aria-pressed', String(!batch))
+      $('mode').textContent = batch ? 'Studio' : 'Live'
+      $('status').hidden = batch
+      if (!batch) $('preview').pause()
+      else refresh()
+    }
+    $('talk').onclick = () => mode(false)
+    $('batch').onclick = () => mode(true)
+    async function request(path = '', method = 'GET', body) {
+      const res = await fetch('/jobs' + path, {
+        method,
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        cache: 'no-store',
+      })
+      if (!res.ok) throw Error((await res.json().catch(() => null))?.detail || 'Queue unavailable')
+      return res
+    }
+    function row(j) {
+      const box = document.createElement('article')
+      const title = document.createElement('b')
+      title.textContent = j.title
+      const info = document.createElement('p')
+      info.textContent = [
+        j.profile === 'wide'
+          ? 'Neural · 1080p30 upscaled'
+          : j.profile === 'studio'
+            ? 'Neural · 512 square'
+            : j.video
+              ? '1080p'
+              : 'Voice',
+        j.status,
+        j.seconds && j.seconds + 's clip',
+        j.voice && j.voice + 's narration time',
+        j.render && j.render + 's render',
+        j.total && j.total + 's total',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      box.append(title, info)
+      if (['Speaking', 'Rendering'].includes(j.status)) {
+        const bar = document.createElement('progress')
+        bar.max = 100
+        bar.value = j.progress
+        box.append(bar)
+      }
+      const action = (label, fn) => {
+        const b = document.createElement('button')
+        b.textContent = label
+        b.onclick = async () => {
+          b.disabled = true
+          try {
+            await fn()
+          } catch (e) {
+            $('notice').textContent = e.message
+          } finally {
+            b.disabled = false
+          }
+        }
+        box.append(b)
+      }
+      const path = '/' + j.id
+      async function load(name, preview = false) {
+        const blob = await (await request(path + '/' + name)).blob()
+        const url = URL.createObjectURL(blob)
+        if (preview) {
+          if (playing) URL.revokeObjectURL(playing)
+          playing = url
+          $('preview').src = url
+          $('preview').hidden = false
+          $('preview').scrollIntoView({ block: 'center' })
+          await $('preview').play()
+        } else {
+          const a = document.createElement('a')
+          a.href = url
+          a.download = name
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(url), 30000)
+        }
+      }
+      if (j.files.includes('Matthew.mp4')) action('Play', () => load('Matthew.mp4', true))
+      for (const name of j.files) action(name.split('.')[1].toUpperCase(), () => load(name))
+      const done = ['Ready', 'Failed', 'Cancelled'].includes(j.status)
+      if (j.status !== 'Cancelling')
+        action(done ? 'Remove' : 'Cancel', async () => {
+          if (done && !confirm('Delete this job and its files from the pod?')) return
+          await request(path, 'DELETE')
+          await refresh()
+        })
+      return box
+    }
+    async function refresh() {
+      if (!key || refreshing) return
+      refreshing = true
+      try {
+        const state = await (await request()).json()
+        $('wide').hidden = !state.wide
+        $('neural').hidden = !state.studio
+        $('enqueue').disabled = state.live
+        $('go').disabled = state.busy || !window.VideoDecoder
+        $('go').textContent = state.busy ? 'Generating · please wait' : 'Start conversation'
+        const snapshot = JSON.stringify(state)
+        if (snapshot === previous) return
+        $('list').replaceChildren(...state.jobs.map(row))
+        if (!state.jobs.length)
+          $('list').textContent = state.live ? 'End your conversation to generate.' : 'No jobs yet.'
+        previous = snapshot
+      } catch (e) {
+        $('notice').textContent = e.message
+      } finally {
+        refreshing = false
+      }
+    }
+    $('format').onchange = () => {
+      $('zoom').hidden = $('format').value !== 'wide'
+    }
+    $('create').onsubmit = async (e) => {
+      e.preventDefault()
+      $('enqueue').disabled = true
+      try {
+        await request('', 'POST', {
+          text: $('copy').value,
+          video: $('format').value !== 'voice',
+          profile: ['studio', 'wide'].includes($('format').value) ? $('format').value : 'classic',
+          zoom: Number($('zoom').value),
+        })
+        $('notice').textContent = 'Added to queue'
+        $('copy').value = ''
+      } catch (e) {
+        $('notice').textContent = e.message
+      } finally {
+        $('enqueue').disabled = false
+        await refresh()
+      }
+    }
+    refresh()
+    setInterval(() => {
+      if (!$('studio').hidden || ($('go').disabled && !job)) refresh()
+    }, 1800)
+
+    function help() {
+      $('level').disabled = !!job || !$('mcp').checked
+      $('help').textContent = !$('mcp').checked
+        ? 'Fewzen tools are off.'
+        : {
+            review: 'Review each change. Reads run automatically.',
+            pa: 'Activity notes, task saves and timers run automatically. Review other changes.',
+            automatic:
+              'All actions run immediately, including sending emails, deletions and permission changes.',
+          }[$('level').value]
+    }
+    $('level').onchange = help
+    $('mcp').onchange = () => {
+      $('level').value = 'review'
+      help()
+    }
+    function ui(state) {
+      $('status').textContent = state
+      $('batch').disabled = !!job
+      $('go').hidden = !!job
+      $('mute').hidden = !job?.mic
+      $('end').hidden = !job
+      $('mcp').disabled = $('record').disabled = !!job
+      help()
+    }
+    function log(who, text) {
+      const p = document.createElement('p'),
+        title = document.createElement('strong')
+      title.textContent = who + '  '
+      p.append(title, text)
+      $('messages').append(p)
+      $('messages').scrollTop = $('messages').scrollHeight
+    }
+    function file(blob, name) {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = name
+      a.textContent = 'Save ' + name
+      $('files').append(a)
+    }
+    function end(j, status = 'Ended') {
+      if (!j || j !== job) return
+      job = null
+      clearInterval(j.heartbeat)
+      clearInterval(j.meter)
+      if ($('confirm').open) $('confirm').close('no')
+      if (j.rec?.state === 'recording') j.rec.stop()
+      if (j.rec)
+        file(new Blob([JSON.stringify(j.events, null, 2)], { type: 'application/json' }), 'transcript.json')
+      j.mic?.getTracks().forEach((t) => t.stop())
+      if (j.ws?.readyState === 1) j.ws.send(JSON.stringify({ end: true }))
+      j.ws?.close()
+      j.ctx.close()
+      if (j.decoder?.state === 'configured') j.decoder.close()
+      $('level').value = 'review'
+      $('mute').textContent = 'Mute mic'
+      canvas.parentElement.classList.remove('online')
+      $('detail').textContent = 'Cloud voice and 3D video · RTX 4090'
+      ui(status)
+    }
+    $('end').onclick = () => end(job)
+    window.addEventListener('pagehide', () => end(job))
+    $('mute').onclick = () => {
+      const track = job.mic.getAudioTracks()[0]
+      track.enabled = !track.enabled
+      $('mute').textContent = track.enabled ? 'Mute mic' : 'Unmute mic'
+    }
+    function listen(j, source) {
+      const tap = new AudioWorkletNode(j.ctx, 'matthew-tap', { outputChannelCount: [1] })
+      const silent = j.ctx.createGain()
+      silent.gain.value = 0
+      source.connect(tap).connect(silent).connect(j.ctx.destination)
+      let chunks = [],
+        loud = 0,
+        quiet = 0,
+        talking = false
+      tap.port.onmessage = ({ data: { pcm } }) => {
+        if (job !== j || !j.ready || $('confirm').open) return
+        const block = new Int16Array(320)
+        let power = 0
+        for (let i = 0; i < 320; i++) {
+          const v = (pcm[i * 3] + pcm[i * 3 + 1] + pcm[i * 3 + 2]) / 3
+          block[i] = Math.max(-32768, Math.min(32767, v * 32767))
+          power += v * v
+        }
+        const speech = Math.sqrt(power / 320) > (talking ? 0.009 : 0.016)
+        chunks.push(block)
+        if (!talking) {
+          if (chunks.length > 14) chunks.shift()
+          loud = speech ? loud + 1 : 0
+          if (loud < 4) return
+          talking = true
+          if (j.next > j.ctx.currentTime || j.busy) {
+            j.skip = true
+            for (const n of j.sources) n.stop()
+            j.next = 0
+            j.ws.send(JSON.stringify({ interrupt: true }))
+          }
+          ui('Listening…')
+        }
+        quiet = speech ? 0 : quiet + 1
+        if (quiet >= 23 || chunks.length >= 1450) {
+          const data = new Int16Array(chunks.length * 320)
+          chunks.forEach((c, i) => data.set(c, i * 320))
+          chunks = []
+          loud = quiet = 0
+          talking = false
+          j.sent = performance.now()
+          j.busy = true
+          j.ws.send(data.buffer)
+          ui('Thinking…')
+        }
+      }
+    }
+    function playback(j, bytes) {
+      if (j.skip) return
+      const samples = new Int16Array(bytes.slice(1))
+      const b = j.ctx.createBuffer(1, samples.length, 24000)
+      b.copyToChannel(
+        Float32Array.from(samples, (x) => x / 32768),
+        0,
+      )
+      const n = j.ctx.createBufferSource()
+      n.buffer = b
+      n.connect(j.output)
+      j.sources.add(n)
+      n.onended = () => {
+        j.sources.delete(n)
+        if (job === j && !j.sources.size && !j.busy) ui('Listening')
+      }
+      const at = Math.max(j.next, j.ctx.currentTime + (j.sources.size === 1 ? 0.12 : 0.01))
+      if (j.sent) {
+        j.latency = Math.round(performance.now() - j.sent)
+        j.sent = 0
+        ui('Speaking')
+      }
+      n.start(at)
+      j.next = at + b.duration
+    }
+    $('go').onclick = async () => {
+      if (job) return
+      const j = (job = {
+        ctx: new AudioContext({ sampleRate: 48000 }),
+        events: [],
+        sources: new Set(),
+        next: 0,
+        frames: 0,
+        total: 0,
+      })
+      ui('Connecting…')
+      $('messages').replaceChildren()
+      try {
+        await j.ctx.resume()
+        await j.ctx.audioWorklet.addModule('/tap.mjs')
+        if (job !== j) return
+        const mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false,
+        })
+        if (job !== j) {
+          mic.getTracks().forEach((t) => t.stop())
+          return
+        }
+        j.mic = mic
+        const source = j.ctx.createMediaStreamSource(mic)
+        j.output = j.ctx.createGain()
+        j.output.connect(j.ctx.destination)
+        j.decoder = new VideoDecoder({
+          output: (f) => {
+            if (job === j) {
+              ctx.drawImage(f, 0, 0)
+              j.frames++
+              canvas.parentElement.classList.add('online')
+            }
+            f.close()
+          },
+          error: () => end(j, 'Video decode failed'),
+        })
+        j.decoder.configure({ codec: 'vp8' })
+        if ($('record').checked) {
+          const audio = j.ctx.createMediaStreamDestination()
+          source.connect(audio)
+          j.output.connect(audio)
+          const stream = canvas.captureStream(30)
+          stream.addTrack(audio.stream.getAudioTracks()[0])
+          const chunks = []
+          j.rec = new MediaRecorder(stream, {
+            mimeType: 'video/webm;codecs=vp8,opus',
+            videoBitsPerSecond: 5000000,
+          })
+          j.rec.ondataavailable = (e) => chunks.push(e.data)
+          j.rec.onstop = () => {
+            file(new Blob(chunks, { type: 'video/webm' }), 'Matthew.webm')
+            stream.getTracks().forEach((t) => t.stop())
+          }
+          j.rec.start(2000)
+        }
+        const ws = (j.ws = new WebSocket('wss://' + location.host + '/call'))
+        ws.binaryType = 'arraybuffer'
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ pass: key, level: $('level').value, mcp: $('mcp').checked }))
+          j.heartbeat = setInterval(() => {
+            if (ws.readyState === 1) ws.send('{}')
+          }, 8000)
+        }
+        ws.onclose = (e) => end(j, e.code === 1008 ? 'Reopen your private link' : 'Disconnected')
+        ws.onmessage = ({ data }) => {
+          if (j !== job) return
+          if (typeof data !== 'string') {
+            const a = new Uint8Array(data)
+            if (a[0] === 3) return playback(j, data)
+            j.decoder.decode(
+              new EncodedVideoChunk({
+                type: a[0] === 1 ? 'key' : 'delta',
+                timestamp: j.total++ * 33333,
+                data: a.subarray(1),
+              }),
+            )
+            return
+          }
+          const e = JSON.parse(data)
+          j.events.push({ at: new Date().toISOString(), ...e })
+          if (e.ready) {
+            $('time').textContent = 'GPU stops ' + new Date(e.expiry).toLocaleTimeString('en-GB')
+            j.ready = true
+            ui('Listening')
+            listen(j, source)
+            j.meter = setInterval(() => {
+              $('stats').textContent =
+                '1080p · ' +
+                j.frames +
+                ' fps · RTX 4090' +
+                (j.latency ? ' · ' + j.latency + ' ms to audio' : '')
+              j.frames = 0
+            }, 1000)
+          }
+          if (e.user) log('You', e.user)
+          if (e.answer) {
+            j.skip = false
+            log('Matthew', e.answer)
+          }
+          if (e.error) {
+            log('Session', e.error)
+            if (!j.ready) end(j, 'Connection failed')
+          }
+          if (e.tool)
+            log('Fewzen', e.tool + (e.success === undefined ? '…' : e.success ? ' · complete' : ' · failed'))
+          if (e.approval) {
+            const dialog = $('confirm')
+            $('name').textContent = e.approval
+            dialog.querySelector('pre').textContent = JSON.stringify(e.args, null, 2)
+            dialog.returnValue = 'no'
+            const timeout = setTimeout(() => dialog.close('no'), 50000)
+            dialog.onclose = () => {
+              clearTimeout(timeout)
+              if (j === job) ws.send(JSON.stringify({ approve: dialog.returnValue === 'yes' }))
+            }
+            dialog.showModal()
+          }
+          if (e.done) {
+            j.busy = false
+            if (!j.sources.size) ui('Listening')
+          }
+        }
+      } catch (e) {
+        end(j, e.message)
+      }
+    }
+    ui('Ready')
+    if (!key || !window.VideoDecoder) {
+      $('go').disabled = true
+      ui(!key ? 'Open your private launch link' : 'Use Chrome for video')
+    }
+  </script>
+</html>

@@ -20,6 +20,14 @@ def send(**values):
 
 speaker = Matthew()
 model = load_model(str(LOCAL / "qwen-base"))
+voice = dict(
+    ref_text=speaker.transcript, ref_audio=str(speaker.path),
+    lang_code="english", temperature=.72, stream=True, streaming_interval=.16, verbose=False,
+)
+if "--warm" in sys.argv:
+    # Prime the reference cache and Metal kernels without playing or logging the prompt.
+    for chunk in model.generate(text="Hi.", max_tokens=16, **voice):
+        mx.eval(chunk.audio)
 send(ready=True, rate=model.sample_rate)
 for line in sys.stdin:
     try:
@@ -30,9 +38,7 @@ for line in sys.stdin:
         started = time.monotonic()
         total = 0
         for chunk in model.generate(
-            text=text, ref_text=speaker.transcript, ref_audio=str(speaker.path),
-            lang_code="english", temperature=.72, max_tokens=min(512, 60+2*len(text)),
-            stream=True, streaming_interval=.24, verbose=False,
+            text=text, max_tokens=min(512, 60+2*len(text)), **voice,
         ):
             samples = np.asarray(chunk.audio, dtype="f").ravel()
             if not len(samples):

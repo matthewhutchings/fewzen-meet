@@ -5,6 +5,27 @@ const enumeration = (values) => ({ type: 'string', enum: values })
 const object = (properties) => ({ type: 'object', properties })
 const input = { $ref: '#/components/schemas/Generation' }
 const script = object({
+  worker: {
+    ...enumeration(c.worker),
+    description:
+      'Defaults to RunPod video with Mac narration. Explicit runpod alone selects cloud speech too.',
+  },
+  videoWorker: enumeration(['local', 'runpod']),
+  voiceWorker: enumeration(['local', 'runpod']),
+  recordingFrom: text,
+  background: object({ type: enumeration(['office', 'transparent']) }),
+  camera: object({
+    style: enumeration(c.camera),
+    movement: enumeration(['slow-push']),
+    tracking: { type: 'boolean' },
+    framing: enumeration(['wide', 'medium', 'close']),
+  }),
+  profile: enumeration(c.cloudProfiles),
+  zoom: { type: 'number', minimum: 1, maximum: 1.3 },
+  framing: enumeration(['wide', 'medium', 'close']),
+  quality: enumeration(['hd']),
+  resolution: enumeration(['1080p', '512x512']),
+  fps: { type: 'integer', enum: [25, 30] },
   title: text,
   reference: text,
   performance: object({
@@ -19,10 +40,7 @@ const script = object({
     style: enumeration(c.style3d),
     emotion: enumeration(c.emotion3d),
     ...Object.fromEntries(
-      ['intensity', 'headMovement', 'eyeContact'].map((k) => [
-        k,
-        { type: 'number', minimum: 0, maximum: 1 },
-      ]),
+      ['intensity', 'headMovement', 'eyeContact'].map((k) => [k, { type: 'number', minimum: 0, maximum: 1 }]),
     ),
     gestures: enumeration(['natural', 'off']),
     blink: enumeration(['adaptive', 'off']),
@@ -42,6 +60,7 @@ const script = object({
     oneOf: [
       enumeration(c.voice),
       object({
+        worker: enumeration(['local', 'runpod']),
         name: enumeration(c.voice),
         mastering: enumeration(c.mastering),
         generator: enumeration(c.generator),
@@ -58,7 +77,7 @@ const script = object({
     mouth: enumeration(c.mouth),
   }),
   portrait: enumeration(c.portrait),
-  engine: enumeration(c.engine),
+  engine: enumeration([...c.engine, 'neural']),
   mouth: enumeration(c.mouth),
   language: enumeration(c.language),
   pronunciation: { type: 'object', additionalProperties: text },
@@ -99,8 +118,8 @@ const script = object({
         captions: { type: 'boolean' },
         review: { type: 'boolean' },
         quality: enumeration(c.quality3d),
-        resolution: enumeration(['720p', '1080p', '2160p']),
-        fps: { type: 'integer', enum: [30] },
+        resolution: enumeration(['720p', '1080p', '2160p', '512x512']),
+        fps: { type: 'integer', enum: [25, 30] },
       }),
       {
         type: 'array',
@@ -130,8 +149,18 @@ function operation(method, path, summary, code = 200, schema) {
 }
 for (const name of ['queue', 'generations', 'presets', 'voices', 'avatars', 'capabilities', 'health'])
   operation('get', name, 'Read ' + name)
+operation('get', 'cloud', 'Read RunPod queue worker availability')
+operation(
+  'post',
+  'cloud/start',
+  'Start the dedicated queue GPU on this Mac',
+  202,
+  object({ hours: { type: 'number', enum: [0.5, 1, 2] } }),
+)
+operation('post', 'cloud/stop', 'Release the idle queue GPU on this Mac', 202, object({}))
 operation('get', 'events', 'Stream queue snapshots as server-sent events')
 operation('get', 'generations/{id}', 'Get status and file URLs')
+operation('get', 'generations/{id}/recording-copy', 'Build a neural request with the original recording')
 operation('get', 'generations/{id}/input', 'Get original input')
 operation('get', 'files/{id}/{name}', 'Read a published artifact')
 operation('post', 'generations', 'Submit one job', 202, input)
@@ -162,7 +191,7 @@ export const spec = {
       Generation: {
         ...script,
         additionalProperties: false,
-        oneOf: ['text', 'brief', 'lines'].map((k) => ({ required: [k] })),
+        oneOf: ['text', 'brief', 'lines', 'recordingFrom'].map((k) => ({ required: [k] })),
         example: { title: 'Welcome', text: 'Welcome to Fewzen.' },
       },
     },

@@ -18,6 +18,21 @@ model = WhisperModel(
     local_files_only=True,
 )
 rows = []
+
+
+def add_turn(words, offset, speaker):
+    text = "".join(w.word if hasattr(w, "word") else w.text for w in words).strip()
+    if text:
+        rows.append(
+            dict(
+                start=round(offset + words[0].start, 3),
+                end=round(offset + words[-1].end, 3),
+                speaker=speaker,
+                text=text,
+            )
+        )
+
+
 for channel, speaker in enumerate(["You", "Matthew"]):
     cmd = [
         "ffmpeg",
@@ -44,21 +59,22 @@ for channel, speaker in enumerate(["You", "Matthew"]):
                     wave,
                     language="en",
                     hotwords="Fewzen, Matthew",
+                    vad_parameters={"min_silence_duration_ms": 600, "speech_pad_ms": 180},
                     beam_size=3,
                     vad_filter=True,
                     condition_on_previous_text=False,
                     word_timestamps=True,
                 )
                 for seg in segments:
-                    if seg.text.strip():
-                        rows.append(
-                            dict(
-                                start=round(offset + seg.start, 3),
-                                end=round(offset + seg.end, 3),
-                                speaker=speaker,
-                                text=seg.text.strip(),
-                            )
-                        )
+                    # Whisper can join several VAD regions into a single segment.
+                    # Word times are mapped back onto the original channel clock.
+                    group = []
+                    for word in seg.words or [seg]:
+                        if group and word.start - group[-1].end >= 0.85:
+                            add_turn(group, offset, speaker)
+                            group = []
+                        group.append(word)
+                    add_turn(group, offset, speaker)
             offset += len(wave) / 16000
     if decoder.returncode:
         raise RuntimeError("Audio extraction failed")

@@ -31,6 +31,10 @@ export const presets = Object.fromEntries(
 )
 export const capabilities = {
   ...choices,
+  defaultVideoWorker: 'runpod',
+  defaultVoiceWorker: 'local',
+  worker: ['local', 'runpod', 'cloud'],
+  cloudProfiles: ['wide', 'studio', 'classic'],
   engine: [...choices.engine, '3d'],
   quality3d: ['preview', 'standard', 'cinematic', '4k'],
   performanceDefaults,
@@ -43,7 +47,11 @@ export const capabilities = {
   voice: [base.voice],
   mastering: ['standard', 'studio'],
   generator: ['voxcpm2', 'classic', 'omnivoice'],
-  englishGenerator: existsSync(new URL('../../.fewzen-avatar/matthew/voxcpm2-8bit/model.safetensors', import.meta.url)) ? 'voxcpm2' : 'classic',
+  englishGenerator: existsSync(
+    new URL('../../.fewzen-avatar/matthew/voxcpm2-8bit/model.safetensors', import.meta.url),
+  )
+    ? 'voxcpm2'
+    : 'classic',
   delivery: ['conversational', 'presenter', 'storytelling'],
   takes: [1, 2, 3],
   language: Object.keys(languages),
@@ -78,8 +86,141 @@ function pick(key, value) {
   check(capabilities[key].includes(value), 'Choose ' + key + ' from ' + capabilities[key].join(', '))
   return value
 }
-export function resolveJob(input) {
+export function cloudParts(text, limit) {
+  const parts = []
+  for (const line of text
+    .split(/\n+/)
+    .map((x) => x.trim())
+    .filter(Boolean)) {
+    let rest = line
+    while (rest.length > limit) {
+      const fragment = rest.slice(0, limit + 1)
+      const stops = [...fragment.matchAll(/[.?!]\s/g)]
+      const cut = stops.length ? stops.at(-1).index + 1 : fragment.lastIndexOf(' ')
+      check(cut > 0, 'Break long words or URLs before submitting')
+      parts.push(rest.slice(0, cut).trim())
+      rest = rest.slice(cut).trim()
+    }
+    if (rest) parts.push(rest)
+  }
+  return parts
+}
+
+function resolveCloud(input) {
   keys(input, [
+    'worker',
+    'mode',
+    'text',
+    'lines',
+    'reference',
+    'scheduledAt',
+    'priority',
+    'webhook',
+    'title',
+    'voice',
+    'language',
+    'profile',
+    'engine',
+    'zoom',
+    'framing',
+    'output',
+    'resolution',
+    'fps',
+    'quality',
+  ])
+  const output = input.output ?? {}
+  keys(output, ['audio', 'captions', 'resolution', 'fps', 'mode'])
+  const mode = input.mode ?? output.mode ?? 'video'
+  check(['video', 'audio'].includes(mode), 'Cloud supports video or audio. Use Local for script only.')
+  check(
+    (input.language ?? 'en') === 'en' && (input.voice ?? 'matthew') === 'matthew',
+    'Cloud supports Matthew in English',
+  )
+  const profile = pick(
+    'cloudProfiles',
+    input.profile ?? (mode === 'audio' || input.engine === '3d' ? 'classic' : 'wide'),
+  )
+  const engine = mode === 'audio' ? 'voice' : profile === 'classic' ? '3d' : 'neural'
+  check(!input.engine || input.engine === engine, 'Engine does not match cloud profile')
+  check(mode === 'video' || profile === 'classic', 'Use classic for cloud audio')
+  check(
+    input.quality === undefined || (input.quality === 'hd' && profile === 'wide'),
+    'Choose the wide profile for HD',
+  )
+  const framing = { wide: 1, medium: 1.12, close: 1.24 }
+  check(
+    input.framing === undefined || (Object.hasOwn(framing, input.framing) && input.zoom === undefined),
+    'Use wide, medium or close framing, or a numeric zoom',
+  )
+  const zoom = input.zoom ?? framing[input.framing] ?? 1.12
+  check(
+    profile === 'wide'
+      ? Number.isFinite(zoom) && zoom >= 1 && zoom <= 1.3
+      : input.zoom === undefined && input.framing === undefined,
+    'Zoom is 1 to 1.3 for wide only',
+  )
+  const resolution = profile === 'studio' ? '512x512' : '1080p',
+    fps = profile === 'studio' ? 25 : 30
+  for (const obj of [input, output])
+    check(
+      (obj.resolution ?? resolution) === resolution && (obj.fps ?? fps) === fps,
+      'Cloud profile uses ' + resolution + ' at ' + fps + ' fps',
+    )
+  for (const k of ['audio', 'captions'])
+    if (k in output) check(typeof output[k] === 'boolean', 'Expected boolean ' + k)
+  check('text' in input !== 'lines' in input, 'Supply text or lines for the cloud worker')
+  if ('lines' in input)
+    check(
+      Array.isArray(input.lines) &&
+        input.lines.every((r) => {
+          keys(r, ['line'])
+          return str(r.line, 3000)
+        }),
+      'Supply plain spoken lines',
+    )
+  const text = input.text ?? input.lines?.map((r) => r.line).join('\n')
+  check(str(text, 3000), 'Enter up to 3000 English characters')
+  const parts = cloudParts(text, profile === 'classic' ? 600 : 260)
+  check(parts.length > 0 && parts.length <= 30, 'Use up to 30 cloud clips per job')
+  const title = input.title ?? 'Untitled film'
+  check(
+    str(title, 160) && (!('reference' in input) || str(input.reference, 180)),
+    'Check title and reference',
+  )
+  const at =
+    input.scheduledAt === undefined
+      ? 0
+      : typeof input.scheduledAt === 'string'
+        ? Date.parse(input.scheduledAt)
+        : NaN
+  check(Number.isFinite(at), 'Invalid scheduledAt')
+  return {
+    worker: 'runpod',
+    mode,
+    profile,
+    zoom: profile === 'wide' ? zoom : undefined,
+    quality: mode === 'video' ? resolution : undefined,
+    priority: pick('priority', input.priority ?? 'normal'),
+    reference: input.reference,
+    at,
+    audio: mode === 'audio' || output.audio !== false,
+    captions: output.captions !== false,
+    script: {
+      title,
+      portrait: 'business',
+      engine,
+      language: 'en',
+      voice: 'matthew',
+      lines: parts.map((line) => ({ line })),
+    },
+    speech: { generator: profile === 'classic' ? 'Qwen 0.6B' : 'Qwen 1.7B' },
+  }
+}
+
+export function resolveJob(input) {
+  if (input?.worker !== undefined && pick('worker', input.worker) !== 'local') return resolveCloud(input)
+  keys(input, [
+    'worker',
     'title',
     'preset',
     'text',
@@ -163,17 +304,28 @@ export function resolveJob(input) {
       'Use an unsigned 32-bit performance seed',
     )
   }
-  const generator = pick('generator', v.generator ?? (language === 'en' ? capabilities.englishGenerator : 'classic'))
-  check(language === 'en' || generator === 'classic', 'Use the classic language router for non-English speech')
+  const generator = pick(
+    'generator',
+    v.generator ?? (language === 'en' ? capabilities.englishGenerator : 'classic'),
+  )
+  check(
+    language === 'en' || generator === 'classic',
+    'Use the classic language router for non-English speech',
+  )
   const directed = generator === 'voxcpm2'
-  check(directed || (v.delivery === undefined && v.takes === undefined), 'Delivery and take selection require VoxCPM2')
-  const speech = directed ? {
-    generator,
-    greetingCheck: 1,
-    delivery: pick('delivery', v.delivery ?? 'conversational'),
-    takes: pick('takes', v.takes ?? 1),
-    emotion: performance?.emotion ?? 'automatic',
-  } : { generator }
+  check(
+    directed || (v.delivery === undefined && v.takes === undefined),
+    'Delivery and take selection require VoxCPM2',
+  )
+  const speech = directed
+    ? {
+        generator,
+        greetingCheck: 1,
+        delivery: pick('delivery', v.delivery ?? 'conversational'),
+        takes: pick('takes', v.takes ?? 1),
+        emotion: performance?.emotion ?? 'automatic',
+      }
+    : { generator }
   let script
   try {
     script = filmSettings(
@@ -286,8 +438,7 @@ export function resolveJob(input) {
   check(three || output.background === undefined, 'Background settings require 3D')
   const background = three ? pick('background', output.background ?? 'studio') : undefined
   check(
-    output.followCamera === undefined ||
-      (camera === 'cinematic' && typeof output.followCamera === 'boolean'),
+    output.followCamera === undefined || (camera === 'cinematic' && typeof output.followCamera === 'boolean'),
     'Use boolean followCamera with the cinematic camera',
   )
   const followCamera = camera === 'cinematic' ? (output.followCamera ?? true) : undefined

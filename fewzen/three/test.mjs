@@ -48,6 +48,7 @@ test('local lab allows selected media, rejects external origins and arbitrary fi
     403,
   )
   assert.equal((await fetch(url + '/api.key')).status, 404)
+  assert.equal((await fetch(url + '/speak/warm', { method: 'POST' })).status, 405)
   assert.equal((await fetch(url + '/speak', { method: 'POST' })).status, 405)
   assert.equal(
     (

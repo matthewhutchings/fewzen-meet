@@ -1,3 +1,4 @@
+import { surfaceCanvas } from './graphics.mjs'
 // Transfer only local luminance variation. The original three-view atlas
 // supplies the colour, shadows, and the location of every facial feature.
 const smooth = (x) => {
@@ -47,7 +48,7 @@ export function detailedSkin(base, macro, anchors, edges, coords, indices, uv, o
     top = 222,
     w = 768,
     h = 488
-  const atlas = document.createElement('canvas')
+  const atlas = surfaceCanvas()
   atlas.width = w * scale
   atlas.height = h * scale
   const ctx = atlas.getContext('2d')

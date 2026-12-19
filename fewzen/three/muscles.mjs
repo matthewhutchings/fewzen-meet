@@ -1,4 +1,4 @@
-import * as T from 'three'
+import { T } from './graphics.mjs'
 
 const clamp = (x) => Math.max(0, Math.min(1, x))
 const bell = (x) => Math.exp(-x * x)

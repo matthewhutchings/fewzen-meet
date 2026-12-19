@@ -25,7 +25,7 @@ def validate(script):
     if script.get("voice") not in (*voices, "matthew"):
         raise ValueError("Choose matthew or a local Kokoro voice")
     lines = script["lines"]
-    limit = 2000 if script.get("engine") == "3d" else 30
+    limit = 2000 if script.get("engine") in ("3d", "neural") else 30
     if not 1 <= len(lines) <= limit:
         raise ValueError(f"Use 1 to {limit} short lines")
     facts = {s["id"] for s in script.get("source", {}).get("services", [])}
@@ -169,10 +169,10 @@ def record(source, out, engine=None):
     elif script["voice"] == "matthew":
         from matthew import Matthew
 
-        engine = Matthew(script.get("language", "en"), direct=script.get("engine") == "3d", speech=script.get("speech"))
+        engine = Matthew(script.get("language", "en"), direct=script.get("engine") in ("3d", "neural"), speech=script.get("speech"))
     else:
         engine = Kokoro()
-    cache = out / ".speech" if script.get("engine") == "3d" else None
+    cache = out / ".speech" if script.get("engine") in ("3d", "neural") else None
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
         # Write one line at a time. Both FFmpeg passes read the same file.

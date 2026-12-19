@@ -30,8 +30,8 @@ function confirmAction(result, signal) {
 
 export async function connectTools(job) {
   const signal = job.abort.signal
-  const { id, names } = await post('connect', {}, signal)
-  job.journal?.log('discovery', { count: names.length })
+  const { id, names, level } = await post('connect', { level: job.approvalLevel }, signal)
+  job.journal?.log('discovery', { count: names.length, level })
   const output = $('activity')
   const catalogue = $('catalogue')
   $('toolCount').textContent = names.length + ' Fewzen tools'
@@ -52,7 +52,8 @@ export async function connectTools(job) {
     if (signal.aborted) return
     try {
       const params = JSON.parse(item.arguments)
-      const name = item.name === 'fewzen_run' ? params.name : 'Tool search'
+      const name =
+        item.name === 'fewzen_run' ? params.name : item.name === 'fewzen_find' ? 'Tool search' : item.name
       job.journal?.log('tool', {
         name,
         call: item.call_id,
@@ -60,9 +61,12 @@ export async function connectTools(job) {
       })
       output.textContent = 'Checking ' + name
       let result = await post('invoke', { id, method: item.name, params }, signal)
+      if (result.autoApproved) {
+        job.journal?.log('approval', { name, call: item.call_id, approve: true, automatic: true, level })
+      }
       if (result.approval) {
         const approve = await confirmAction(result, signal)
-        job.journal?.log('approval', { name, call: item.call_id, approve })
+        job.journal?.log('approval', { name, call: item.call_id, approve, level })
         result = await post('decide', { id, approval: result.approval, approve }, signal)
       }
       job.journal?.log('result', {
@@ -70,9 +74,15 @@ export async function connectTools(job) {
         call: item.call_id,
         ok: result.ok !== false,
         result:
-          item.name === 'fewzen_run' ? result : { schema: result.tool?.name, count: result.names?.length },
+          item.name !== 'fewzen_find' ? result : { schema: result.tool?.name, count: result.names?.length },
       })
-      output.textContent = name + (result.ok === false ? ' · declined or failed' : ' · complete')
+      output.textContent =
+        name +
+        (result.ok === false
+          ? ' · declined or failed'
+          : result.autoApproved
+            ? ' · automatic action complete'
+            : ' · complete')
       return result
     } catch {
       job.journal?.log('error', { call: item.call_id, message: 'Fewzen request failed' })

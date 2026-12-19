@@ -41,7 +41,80 @@
       color: #adc1b9;
       font-size: 14px;
     }
+    #stage {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      border-radius: 18px;
+      background: radial-gradient(ellipse at 50% 45%, #1d413b, #0c191a 75%);
+    }
+    #loading, #stage::after, #stage::before {
+      position: absolute;
+      inset: 0;
+    }
+    #stage::before, #stage::after {
+      content: "";
+      pointer-events: none;
+    }
+    #stage::before {
+      background: radial-gradient(#94efb044 1px, transparent 1.3px) center / 14px 14px;
+      mask-image: radial-gradient(ellipse, #000, transparent 80%);
+    }
+    #loading {
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 16px;
+      color: #d0fa9d;
+      font: 500 13px ui-monospace, monospace;
+      letter-spacing: .08em;
+    }
+    #signal {
+      height: 54px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    #signal i {
+      width: 4px;
+      height: 100%;
+      background: currentColor;
+      border-radius: 2px;
+      box-shadow: 0 0 16px #b7fc9855;
+      animation: pulse 1.1s ease-in-out infinite alternate;
+    }
+    #signal i:nth-child(2n) { animation-delay: -.6s; height: 68%; }
+    #signal i:nth-child(3n) { animation-delay: -.3s; height: 87%; }
+    #signal i:first-child, #signal i:last-child { height: 40%; }
+    @keyframes pulse { from { transform: scaleY(.2) } to { transform: scaleY(1) } }
+    #stage.failed #loading { z-index: 1; }
+    #stage.online #loading { opacity: 0; pointer-events: none; transition: opacity .22s; }
+    #stage.online #signal, #stage.failed #signal { display: none; }
+    #stage.online::after {
+      background: repeating-linear-gradient(0deg, transparent 0 3px, #bafbea44 3px 4px),
+        linear-gradient(transparent 40%, #a4ffda66 49.7%, #e2ffee 50%, transparent 50.3%);
+      animation: scan 1.1s ease-in-out both;
+    }
+    @keyframes scan {
+      0% { transform: translateY(-52%); opacity: 0 }
+      25% { opacity: .8 }
+      100% { transform: translateY(52%); opacity: 0 }
+    }
+    #stage.online canvas {
+      animation: materialise 1.1s ease-in-out both;
+    }
+    @keyframes materialise {
+      0% { opacity: 0; clip-path: inset(0 0 100%); filter: saturate(0) brightness(1.7) }
+      60% { opacity: .93; filter: saturate(.55) brightness(1.17) }
+      100% { opacity: 1; clip-path: inset(0); filter: none }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #signal i, #stage.online canvas, #stage.online::after { animation: none; }
+      #stage.online canvas { opacity: 1; }
+      #stage.online::after { display: none; }
+    }
     canvas {
+      opacity: 0;
       display: block;
       width: 100%;
       aspect-ratio: 16/9;
@@ -141,25 +214,40 @@
     >When enabled, Matthew saves microphone audio, avatar video and voice, transcripts, metrics and Fewzen
     tool details until removed. Make sure everyone agrees before recording.</small
   >
-  <canvas id="view" width="1920" height="1080"></canvas>
+  <div>
+    <label><input id="mcp" type="checkbox" /> Connect Fewzen MCP</label
+    ><small id="activity" role="status"></small>
+  </div>
   <nav>
+    <label for="model">Voice</label>
     <select aria-label="Voice and model" id="model">
       <option value="session">Cedar · GPT-Live 1.2</option>
       <option value="realtime">Cedar · GPT-Realtime 2.1</option>
       <option value="matthew">Matthew · Local voice + GPT-Realtime</option>
     </select>
-    <button id="start" disabled>Start conversation</button><button id="mute" hidden>Mute mic</button
-    ><button id="stop" hidden>End</button><button id="demo" disabled>Local audio test</button>
+    <label for="approvalLevel">Session approval level</label>
+    <select id="approvalLevel" disabled autocomplete="off" aria-describedby="approvalHelp">
+      <option value="review">Review changes</option>
+      <option value="pa">PA · Routine actions</option>
+      <option value="automatic">Hands-free · All actions</option>
+    </select>
+    <button id="start" disabled>Start conversation</button>
+    <button id="mute" hidden>Mute mic</button>
+    <button id="stop" hidden>End</button>
   </nav>
-  <div>
-    <label><input id="mcp" type="checkbox" /> Connect Fewzen MCP</label
-    ><small id="activity" role="status"></small>
+  <p id="approvalHelp" role="status"></p>
+  <div id="stage" aria-busy="true">
+    <div id="loading">
+      <div id="signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <span id="phase" role="status">Starting 3D renderer</span>
+      <button id="retry" hidden>Retry</button>
+    </div>
+    <canvas id="view" width="1920" height="1080"></canvas>
   </div>
   <details>
     <summary id="toolCount">Fewzen tools</summary>
     <p>
-      When connected, requested workspace data is shared with OpenAI and may be spoken aloud. Review changes
-      here before they run.
+      When connected, requested workspace data is shared with OpenAI and may be spoken aloud. Choose approvals before starting. Only use automatic actions when you trust everyone who can be heard.
     </p>
     <div id="catalogue">Tools are discovered when the call starts.</div>
   </details>
@@ -175,8 +263,7 @@
   <p>
     Starting a conversation sends microphone audio to OpenAI and uses paid API time. Matthew’s face renders on
     this Mac. Cedar uses OpenAI speech. Matthew synthesises replies locally in your AI voice and can take
-    longer to respond. The local test plays a recording over a browser loopback without a microphone or API
-    call.
+    longer to respond.
   </p>
   <script type="module" src="/call.mjs"></script>
 </html>

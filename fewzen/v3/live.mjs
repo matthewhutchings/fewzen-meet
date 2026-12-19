@@ -3,23 +3,19 @@ import { history } from './history.mjs'
 import { readFile, lstat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
-import { discover, tools, instructions as guidance } from './fewzen.mjs'
+import { approvalRules, approvalPrompt, discover, tools, instructions as guidance } from './fewzen.mjs'
 import { randomUUID } from 'node:crypto'
 import { start } from '../three/server.mjs'
 
 const config = new URL('../../.env', import.meta.url)
-const sample = new URL(
-  '../../.fewzen-avatar/three-test/queue-review/performance-v2/narration.wav',
-  import.meta.url,
-)
 const assets = new Map([
   ['/history', ['text/html; charset=utf-8', new URL('./history.html', import.meta.url)]],
   ['/record.mjs', ['text/javascript', new URL('./record.mjs', import.meta.url)]],
   ['/live', ['text/html; charset=utf-8', new URL('./live.html', import.meta.url)]],
   ['/actions.mjs', ['text/javascript', new URL('./actions.mjs', import.meta.url)]],
+  ['/stage.mjs', ['text/javascript', new URL('./stage.mjs', import.meta.url)]],
   ['/call.mjs', ['text/javascript', new URL('./call.mjs', import.meta.url)]],
   ['/tap.mjs', ['text/javascript', new URL('./tap.mjs', import.meta.url)]],
-  ['/sample.wav', ['audio/wav', sample]],
 ])
 
 async function credential(name) {
@@ -78,10 +74,13 @@ export function routes(
         const secret = await mcpKey()
         if (!secret) return send(503, 'Set FEWZEN_MCP_KEY in .env')
         if (path === '/fewzen/connect') {
-          const api = await connect(secret)
+          const level = p.level === undefined ? 'review' : p.level
+          if (typeof level !== 'string' || !Object.hasOwn(approvalRules, level))
+            return send(400, 'Unknown approval level')
+          const api = await connect(secret, undefined, level)
           const id = randomUUID()
-          connections.set(id, { api, secret, until: Date.now() + 3600000 })
-          return json({ id, names: api.names })
+          connections.set(id, { api, secret, level, until: Date.now() + 3600000 })
+          return json({ id, names: api.names, level })
         }
         const c = connections.get(p.id)
         if (!c || c.secret !== secret || c.until < Date.now()) return send(403, 'Reconnect to Fewzen')
@@ -127,15 +126,20 @@ export function routes(
         'You are Matthew, an AI voice demo for Fewzen. Speak conversationally in British English. Keep answers brief and let the caller interrupt.'
       const rules = link
         ? guidance +
+          approvalPrompt(link.level) +
           ' The server guide is available via get_workspace_guide. Use fewzen_find for schemas. Available names: ' +
           link.api.names.join(', ')
         : ''
+      const live = path === '/live/session'
       const instructions =
         intro +
         (link
-          ? ' Delegate every Fewzen data or tool request to your backend. Use tools for current facts and never claim an unconfirmed action.'
+          ? (live
+              ? approvalPrompt(link.level) +
+                ' Delegate every Fewzen request to your backend immediately, including corrections and follow-ups. Pass the project name and original task together.'
+              : '') +
+            ' Fewzen checks email by project only. For a general inbox request ask which company to check. Use the answer to check project emails immediately. Wait for results before reporting access or findings. Avoid filler and repeated promises. If corrected, recheck before answering.'
           : ' You have no access to private records or external tools.')
-      const live = path === '/live/session'
       let body
       if (live) {
         headers['Content-Type'] = 'application/json'
@@ -173,8 +177,9 @@ export function routes(
               ? {
                   instructions:
                     instructions +
+                    ' ' +
                     rules +
-                    ' Answer in one short sentence, under 180 characters. Use plain spoken English without markdown.',
+                    ' Lead with the answer in one conversational sentence under 180 characters. Use contractions, natural pauses and plain spoken English. Spell out dates and numbers. Skip preambles and markdown.',
                   output_modalities: ['text'],
                   audio: {
                     input: {
@@ -182,7 +187,7 @@ export function routes(
                     },
                   },
                 }
-              : { instructions: instructions + rules, audio: { output: { voice: 'cedar' } } }),
+              : { instructions: instructions + ' ' + rules, audio: { output: { voice: 'cedar' } } }),
           }),
         )
       }

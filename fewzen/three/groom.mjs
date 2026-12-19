@@ -1,4 +1,4 @@
-import * as T from 'three'
+import { T } from './graphics.mjs'
 import { surface, hairline } from './hair.mjs'
 
 const { sin, cos, PI, abs, max, min } = Math

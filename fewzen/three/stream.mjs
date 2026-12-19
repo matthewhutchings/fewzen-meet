@@ -6,8 +6,7 @@ import { fileURLToPath } from 'node:url'
 export function speaker(local) {
   let worker, response, expire
   function finish(message) {
-    if (message && response && !response.destroyed)
-      response.write(JSON.stringify({ error: message }) + '\n')
+    if (message && response && !response.destroyed) response.write(JSON.stringify({ error: message }) + '\n')
     response?.end()
     response = null
     clearTimeout(expire)
@@ -21,10 +20,10 @@ export function speaker(local) {
     old?.kill()
     if (response) finish('Speech stopped')
   }
-  function launch() {
+  function launch(warm = false) {
     const child = spawn(
       join(local, 'lab/venv/bin/python'),
-      ['-u', fileURLToPath(new URL('./speech_stream.py', import.meta.url))],
+      ['-u', fileURLToPath(new URL('./speech_stream.py', import.meta.url)), ...(warm ? ['--warm'] : [])],
       {
         stdio: ['pipe', 'pipe', 'inherit'],
         env: { HOME: process.env.HOME, PATH: process.env.PATH, HF_HUB_OFFLINE: '1' },
@@ -54,6 +53,13 @@ export function speaker(local) {
   }
   return {
     close,
+    warm() {
+      if (response) return
+      if (!worker) launch(true)
+      clearTimeout(expire)
+      expire = setTimeout(close, 300000)
+      expire.unref()
+    },
     async speak(req, res) {
       if (req.headers['content-type'] !== 'application/json') {
         res.writeHead(415)

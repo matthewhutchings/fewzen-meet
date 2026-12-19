@@ -1,4 +1,4 @@
-import * as T from 'three'
+import { T } from './graphics.mjs'
 const { abs, sin, cos, PI, max, min } = Math
 const soft = (x) => max(0, min(1, x))
 const curve = (x, r) => Math.exp(-((x / r) ** 2))

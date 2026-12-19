@@ -1,3 +1,4 @@
+import { remote } from './remote.mjs'
 import { createInterface } from 'node:readline'
 import { captionCues } from './captions.mjs'
 import { spawn, execFileSync } from 'node:child_process'
@@ -105,40 +106,80 @@ function requestRender(kind = 'render3d') {
   })
 }
 async function produce(job) {
+  const cloud = job.worker === 'runpod'
+  const hybrid = cloud && job.voiceWorker === 'local'
   const files = { script: 'script.json', transcript: 'script.txt' }
-  update('Preparing script', 2)
-  await stage('draft', async () => {
-    let script = job.script
-    if (job.brief) {
-      const source =
-        script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
-      const draft = await draftScript(source, job.brief, fetch, script.language, job.speech?.delivery)
-      script = resolveJob({
-        ...script,
-        source: draft.source,
-        title: script.title === 'Untitled film' ? draft.title : script.title,
-        lines: draft.lines,
-        preset: job.preset,
-      }).script
-    }
-    await save('script.json', JSON.stringify({ ...script, speech: job.speech, mastering: job.mastering, performance: job.performance }, null, 2) + '\n')
-    await save('script.txt', script.lines.map((r) => r.line).join('\n\n') + '\n')
-  })
+  if (!hybrid || job.prepareOnly) update('Preparing script', 2)
+  if (!hybrid || job.prepareOnly)
+    await stage('draft', async () => {
+      let script = job.script
+      if (job.recordingFrom) {
+        const previous = JSON.parse(
+          await readFile(resolve(dir, '..', job.recordingFrom, 'script.json'), 'utf8'),
+        )
+        script = { ...previous, title: job.script.title, engine: 'neural', portrait: 'business' }
+      }
+      if (job.brief) {
+        const source =
+          script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
+        const draft = await draftScript(source, job.brief, fetch, script.language, job.speech?.delivery)
+        script = resolveJob({
+          ...script,
+          ...(hybrid ? { engine: '3d' } : {}),
+          source: draft.source,
+          title: script.title === 'Untitled film' ? draft.title : script.title,
+          lines: draft.lines,
+          preset: job.preset,
+        }).script
+        if (hybrid) script.engine = 'neural'
+      }
+      await save(
+        'script.json',
+        JSON.stringify(
+          { ...script, speech: job.speech, mastering: job.mastering, performance: job.performance },
+          null,
+          2,
+        ) + '\n',
+      )
+      await save('script.txt', script.lines.map((r) => r.line).join('\n\n') + '\n')
+    })
   const { portrait, engine, mouth } = await read('script.json')
   let duration
   if (job.mode !== 'script') {
-    update('Narrating', 4)
-    await stage('audio', async () => {
-      if (await reuse(job.reuseAudio, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
-        return 'cache'
-      if (process.env.FEWZEN_POOL) return requestRender('voice')
-      await run(join(local, 'lab/venv/bin/python'), [
-        '-u',
-        'fewzen/lab/film_voice.py',
-        path('script.json'),
-        dir,
-      ])
-    })
+    if (cloud && !hybrid) {
+      await stage('cloud', async () => {
+        const names = [
+          'timing.json',
+          'voice.wav',
+          'narration.wav',
+          'narration.m4a',
+          ...(job.mode === 'video' ? ['film.mp4'] : []),
+        ]
+        if (await reuse(job.reuseAudio, names)) return 'cache'
+        await remote(job, { path, save, run, update })
+        await copyFile(path('narration.wav'), path('voice.wav'))
+      })
+    } else if (!hybrid || job.prepareOnly) {
+      update('Narrating', 4)
+      await stage('audio', async () => {
+        if (job.recordingFrom) {
+          if (
+            !(await reuse(job.recordingFrom, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
+          )
+            throw Error('Original recording unavailable')
+          return 'saved recording'
+        }
+        if (await reuse(job.reuseAudio, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
+          return 'cache'
+        if (process.env.FEWZEN_POOL) return requestRender('voice')
+        await run(join(local, 'lab/venv/bin/python'), [
+          '-u',
+          'fewzen/lab/film_voice.py',
+          path('script.json'),
+          dir,
+        ])
+      })
+    }
     const timing = await read('timing.json')
     duration = Number(
       execFileSync('ffprobe', [
@@ -152,18 +193,24 @@ async function produce(job) {
       ]),
     )
     if (!(duration > 0 && timing.length)) throw Error('Incomplete narration')
+    if (job.prepareOnly) {
+      // Reframe a previously downloaded portrait without another paid inference.
+      if (job.recordingFrom && (await reuse(job.recordingFrom, ['portrait.mp4'])))
+        await writeFile(path('.cloud-done'), '')
+      return
+    }
     files.timing = 'timing.json'
-    if (job.audio)
-      Object.assign(files, { audio: 'narration.wav', aac: 'narration.m4a', voice: 'voice.wav' })
+    if (job.audio) Object.assign(files, { audio: 'narration.wav', aac: 'narration.m4a', voice: 'voice.wav' })
     if (job.captions) {
       for (const ext of ['vtt', 'srt']) {
         const time = (t) => (ext === 'vtt' ? stamp(t) : stamp(t).replace('.', ','))
-        const blocks = (engine === '3d' ? captionCues(timing) : timing).map(({ reply, end, line }, i) =>
-          [
-            i + 1,
-            time(reply) + ' --> ' + time(end),
-            line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-          ].join('\n'),
+        const blocks = (!cloud && engine === '3d' ? captionCues(timing) : timing).map(
+          ({ reply, end, line }, i) =>
+            [
+              i + 1,
+              time(reply) + ' --> ' + time(end),
+              line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+            ].join('\n'),
         )
         files[ext] = 'captions.' + ext
         await save(files[ext], (ext === 'vtt' ? 'WEBVTT\n\n' : '') + blocks.join('\n\n') + '\n')
@@ -171,57 +218,113 @@ async function produce(job) {
     }
   }
   if (job.mode === 'video') {
-    if (process.env.FEWZEN_POOL) await requestRender('videoSlot')
-    update('Animating', 20)
-    const room = job.room ? ['--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')] : []
-    const ext = job.background === 'transparent' ? '.mov' : '.mp4'
-    const film = 'film' + ext,
-      presenter = 'presenter' + ext
-    await stage('video', async () => {
-      const videos = job.camera === 'both' ? [presenter, film] : [job.camera === 'fixed' ? presenter : film]
-      const reused = await reuse(job.reuseVideo, videos)
-      if (!reused) {
-        if (engine === '3d') await requestRender()
-        else
-          await run(join(local, 'env/bin/python'), [
-            '-u',
-            'fewzen/lab/film.py',
-            dir,
-            '--portrait',
-            portrait,
-            '--engine',
-            engine,
-            '--mouth',
-            mouth,
-            '--camera',
-            job.camera,
-            '--encoder',
-            job.encoder ?? 'software',
-            ...room,
-          ])
-      }
-      const width = job.quality === 'preview' ? 1280 : job.quality === '4k' ? 3840 : 1920
-      for (const name of videos) {
-        const streams = JSON.parse(
-          execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path(name)]),
-        ).streams
-        if (
-          !streams.some((s) => s.codec_type === 'audio') ||
-          !streams.some(
-            (s) =>
-              (ext !== '.mov' || s.pix_fmt?.startsWith('yuva')) &&
-              s.width === width &&
-              s.height === (width * 9) / 16 &&
-              Math.abs(Number(s.duration) - duration) < 0.5,
+    const film = job.background === 'transparent' ? 'film.mov' : 'film.mp4',
+      presenter = job.background === 'transparent' ? 'presenter.mov' : 'presenter.mp4'
+    if (!cloud) {
+      if (process.env.FEWZEN_POOL) await requestRender('videoSlot')
+      update('Animating', 20)
+      const room = job.room ? ['--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')] : []
+      const ext = job.background === 'transparent' ? '.mov' : '.mp4'
+
+      await stage('video', async () => {
+        const videos = job.camera === 'both' ? [presenter, film] : [job.camera === 'fixed' ? presenter : film]
+        const reused = await reuse(job.reuseVideo, videos)
+        if (!reused) {
+          if (engine === '3d') await requestRender()
+          else
+            await run(join(local, 'env/bin/python'), [
+              '-u',
+              'fewzen/lab/film.py',
+              dir,
+              '--portrait',
+              portrait,
+              '--engine',
+              engine,
+              '--mouth',
+              mouth,
+              '--camera',
+              job.camera,
+              '--encoder',
+              job.encoder ?? 'software',
+              ...room,
+            ])
+        }
+        const width = job.quality === 'preview' ? 1280 : job.quality === '4k' ? 3840 : 1920
+        for (const name of videos) {
+          const streams = JSON.parse(
+            execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path(name)]),
+          ).streams
+          if (
+            !streams.some((s) => s.codec_type === 'audio') ||
+            !streams.some(
+              (s) =>
+                (ext !== '.mov' || s.pix_fmt?.startsWith('yuva')) &&
+                s.width === width &&
+                s.height === (width * 9) / 16 &&
+                Math.abs(Number(s.duration) - duration) < 0.5,
+            )
           )
-        )
-          throw Error('Incomplete video')
+            throw Error('Incomplete video')
+        }
+        return reused ? 'cache' : null
+      })
+      if (engine === '3d') {
+        for (const file of await readdir(dir))
+          if (/^\.video-[0-9a-f]{20}$/.test(file)) await rm(path(file), { recursive: true, force: true })
       }
-      return reused ? 'cache' : null
-    })
-    if (engine === '3d') {
-      for (const file of await readdir(dir))
-        if (/^\.video-[0-9a-f]{20}$/.test(file)) await rm(path(file), { recursive: true, force: true })
+    } else {
+      const views = job.camera === 'both' ? [film, presenter] : [job.camera === 'fixed' ? presenter : film]
+      if (hybrid) {
+        if (job.renderOnly || !process.env.FEWZEN_POOL)
+          await stage('cloud', async () => {
+            if (await reuse(job.reuseVideo, ['portrait.mp4'])) return 'cache'
+            await remote(job, { path, save, run, update })
+          })
+        if (job.renderOnly) return
+        await stage('compose', async () => {
+          if (await reuse(job.reuseVideo, views)) return 'cache'
+          update('Checking lip sync', 77)
+          await run(join(local, 'env/bin/python'), ['fewzen/generation/alignment.py', dir])
+          const { hold } = await read('alignment.json')
+          for (const [i, name] of views.entries()) {
+            update('Compositing ' + (i + 1) + '/' + views.length, 78 + 8 * i)
+            await run(join(local, 'env/bin/python'), [
+              'fewzen/runpod/wide.py',
+              path('portrait.mp4'),
+              path(name),
+              '--hold',
+              String(hold),
+              '--narration',
+              path('narration.wav'),
+              '--timing',
+              path('timing.json'),
+              '--zoom',
+              String(job.zoom),
+              '--camera',
+              name === presenter ? 'fixed' : job.camera === 'both' ? 'edited' : job.camera,
+              ...(job.tracking ? ['--tracking'] : []),
+              ...(job.background === 'transparent' ? ['--transparent'] : []),
+              ...(job.room
+                ? ['--custom', '--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')]
+                : []),
+            ])
+          }
+        })
+      }
+      for (const name of views) {
+        const probe = JSON.parse(
+          execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path(name)]),
+        )
+        const v = probe.streams.find((x) => x.codec_type === 'video')
+        if (
+          !probe.streams.some((x) => x.codec_type === 'audio') ||
+          v?.width !== (job.profile === 'studio' ? 512 : 1920) ||
+          v?.height !== (job.profile === 'studio' ? 512 : 1080) ||
+          !Number.isFinite(+v.duration) ||
+          Math.abs(+v.duration - duration) > 0.5
+        )
+          throw Error('Incomplete cloud video')
+      }
     }
     update('Creating preview', 94)
     if (job.camera !== 'fixed') files.video = film
@@ -258,7 +361,10 @@ async function produce(job) {
     ...Object.values(files).map(path),
   ])
   files.bundle = 'download.zip'
-  if (engine === '3d') await rm(path('.speech'), { force: true, recursive: true })
+  if (engine === '3d' || hybrid) await rm(path('.speech'), { force: true, recursive: true })
+  if (cloud)
+    for (const file of await readdir(dir))
+      if (/^\.?part-\d+[.-]/.test(file)) await rm(path(file), { force: true })
   await save('result.json', JSON.stringify({ files, duration }))
 }
 try {
