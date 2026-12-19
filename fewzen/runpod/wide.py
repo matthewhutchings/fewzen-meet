@@ -34,6 +34,69 @@ def neutralize_cyan(frame):
     return result
 
 
+def matte(net, photo):
+    rgb = (
+        cv2.resize(photo, (384, 384), interpolation=cv2.INTER_AREA)[:, :, ::-1].astype(
+            "f"
+        )
+        / 127.5
+        - 1
+    )
+    return net.run(None, {"input": rgb.transpose(2, 0, 1)[None]})[0][0, 0]
+
+
+class Scene:
+    """Keep the original set, desk and props outside the moving head and shoulders."""
+
+    def __init__(self, file, crop, start, net):
+        self.bg = cv2.imread(file)
+        if self.bg is None or self.bg.shape[:2] != (941, 1672):
+            raise ValueError("Missing or invalid scene master")
+        x, y, n = crop
+        self.region = np.s_[y : y + n, x : x + n]
+        self.size = n
+        self.anchor = (x + n / 2, y + n * 0.13)
+        v, u = np.ogrid[0 : 1 : complex(n), 0 : 1 : complex(n)]
+        # Keep the hair opaque up to the top of the image. Use a longer
+        # feather down the shirt so the hands and lower torso stay still.
+        edge = np.minimum(np.minimum(u, 1 - u) / 0.18, (1 - v) / 0.26)
+        if y:
+            edge = np.minimum(edge, v / 0.055)
+        # Preserve the original room outside a soft motion allowance around
+        # the presenter. A single matte per cut avoids flickering edges.
+        mask = matte(net, self.bg[self.region])
+        if np.mean(mask > 0.5) > 0.06:
+            mask = cv2.dilate(
+                (mask > 0.12).astype("f"),
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (59, 59)),
+            )
+            mask = cv2.GaussianBlur(mask, (0, 0), 5)
+            edge = np.minimum(edge, cv2.resize(mask, (n, n)))
+        a = np.clip(edge, 0, 1).astype("f")
+        self.alpha = cv2.merge([a * a * (3 - 2 * a)] * 3)
+        self.base = self.bg[self.region].astype("f") * (1 - self.alpha)
+
+    def frame(self, im, zoom):
+        fg = cv2.resize(im, (self.size, self.size), interpolation=cv2.INTER_CUBIC)
+        fg = cv2.addWeighted(fg, 1.22, cv2.GaussianBlur(fg, (0, 0), 1.3), -0.22, 0)
+        self.bg[self.region] = fg * self.alpha + self.base
+        h, w = self.bg.shape[:2]
+        x, y = self.anchor
+        transform = np.float32(
+            [
+                [zoom * 1920 / w, 0, (1 - zoom) * x * 1920 / w],
+                [0, zoom * 1080 / h, (1 - zoom) * y * 1080 / h],
+            ]
+        )
+        return cv2.warpAffine(
+            self.bg,
+            transform,
+            (1920, 1080),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+
+
 def compose(
     source,
     output,
@@ -48,6 +111,7 @@ def compose(
     custom=False,
     timing=None,
     hold=0,
+    sequence=None,
 ):
     cap = cv2.VideoCapture(str(source))
     side = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -62,19 +126,24 @@ def compose(
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 4
     net = ort.InferenceSession(str(model), opts, providers=["CPUExecutionProvider"])
-    img = cv2.imread(str(room))
-    if img is None or (not custom and img.shape[0] != 1152):
-        raise ValueError("Missing or invalid background")
-    if custom:
-        h, w = img.shape[:2]
-        cw, ch = min(w, round(h * 16 / 9)), min(h, round(w * 9 / 16))
-        img = img[
-            (h - ch) // 2 : (h - ch) // 2 + ch, (w - cw) // 2 : (w - cw) // 2 + cw
-        ]
+    if sequence:
+        plan = json.loads(sequence.read_text())
+        index = -1
+        multi = len({r["file"] for r in plan}) > 1
     else:
-        img = img[3:381]
-    bg = cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_CUBIC)
-    bg = cv2.GaussianBlur(bg, (0, 0), 2 if custom else 7)
+        img = cv2.imread(str(room))
+        if img is None or (not custom and img.shape[0] != 1152):
+            raise ValueError("Missing or invalid background")
+        if custom:
+            h, w = img.shape[:2]
+            cw, ch = min(w, round(h * 16 / 9)), min(h, round(w * 9 / 16))
+            img = img[
+                (h - ch) // 2 : (h - ch) // 2 + ch, (w - cw) // 2 : (w - cw) // 2 + cw
+            ]
+        else:
+            img = img[3:381]
+        bg = cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+        bg = cv2.GaussianBlur(bg, (0, 0), 2 if custom else 7)
     duration = count / 25
     cuts = []
     if camera == "edited" and timing:
@@ -92,6 +161,9 @@ def compose(
             "-vf",
             f"tpad=start_mode=clone:start={hold}:stop_mode=clone:stop_duration=0.12,minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:me=epzs:vsbmc=1",
         ]
+    if sequence and multi and fps == 30:
+        # Avoid interpolating a hybrid face across hard cuts.
+        decode[-1] = decode[-1].split(",minterpolate")[0] + ",fps=30"
     frames = round(count * fps / 25)
     decode += ["-frames:v", str(frames), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     encode = [
@@ -152,20 +224,24 @@ def compose(
             if len(raw) != side * side * 3:
                 raise RuntimeError("Truncated frame")
             im = np.frombuffer(raw, np.uint8).reshape(side, side, 3)
-            rgb = (
-                cv2.resize(im, (384, 384), interpolation=cv2.INTER_AREA)[
-                    :, :, ::-1
-                ].astype("f")
-                / 127.5
-                - 1
-            )
-            prob = net.run(None, {"input": rgb.transpose(2, 0, 1)[None]})[0][0, 0]
             t = i / fps
             push = 0
             if camera == "cinematic":
                 push = 0.5 - 0.5 * math.cos(math.pi * t / max(1, min(16, duration)))
             elif camera == "edited":
                 push = sum(t >= cut for cut in cuts) % 2
+            if sequence:
+                clock = max(0, math.floor((i + 0.5) * 25 / fps) - hold)
+                if index + 1 < len(plan) and clock >= plan[index + 1]["start"]:
+                    index += 1
+                    row = plan[index]
+                    shot = Scene(row["file"], row["crop"], row["start"], net)
+                if multi and camera == "edited":
+                    push = 0
+                scene = shot.frame(im, zoom + 0.055 * push)
+                writer.stdin.write(scene.tobytes())
+                continue
+            prob = matte(net, im)
             width = round(540 * min(1.38, zoom + 0.08 * push)) * 2
             if tracking:
                 gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
@@ -210,6 +286,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--sequence", type=Path)
     p.add_argument("--model", default=".fewzen-avatar/models/modnet.onnx")
     p.add_argument("--room", default="fewzen/avatar/rooms.png")
     p.add_argument("--zoom", type=float, default=1.12)

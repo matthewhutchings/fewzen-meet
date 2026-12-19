@@ -1,4 +1,4 @@
-import { readFileSync as read, writeFileSync as write, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync as read, writeFileSync as write, mkdirSync } from 'node:fs'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseEnv } from 'node:util'
@@ -90,6 +90,8 @@ if (action === 'code') {
       '-C',
       'fewzen',
       'runpod/app.py',
+      'runpod/deepseek.py',
+      'runpod/deepseek.sh',
       'runpod/jobs.py',
       'runpod/studio.py',
       'runpod/wide.py',
@@ -104,6 +106,28 @@ if (action === 'code') {
   )
   await put(read(pack), 'code.tgz')
   await run('cd /tmp/app && tar xzf /tmp/code.tgz && rm /tmp/code.tgz')
+}
+if (action === 'deepseek' || action === 'chat-key') {
+  if (!batch) throw Error('Use the queue pod')
+  const file = dir + '/deepseek.env'
+  const key = existsSync(file)
+    ? parseEnv(read(file, 'utf8')).OPENAI_API_KEY
+    : 'sk-fewzen-' + randomBytes(32).toString('hex')
+  if (!/^sk-fewzen-[a-f0-9]{64}$/.test(key)) throw Error('Invalid DeepSeek key')
+  write(
+    file,
+    [
+      'OPENAI_BASE_URL=' + url + '/v1',
+      'OPENAI_API_KEY=' + key,
+      'OPENAI_MODEL=deepseek-r1',
+      'FEWZEN_LOCAL_BASE_URL=http://127.0.0.1:8791/v1',
+      '',
+    ].join('\n'),
+    { mode: 0o600 },
+  )
+  await run('umask 077; mkdir -p /tmp/deepseek; printf %s "$1" > /tmp/deepseek/key', [key])
+  if (action === 'deepseek')
+    await run('nohup bash /tmp/app/runpod/deepseek.sh </dev/null >/tmp/llm-install.log 2>&1 &')
 }
 if (action === 'terminate') {
   const pod = await api('')

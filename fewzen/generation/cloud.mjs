@@ -107,6 +107,7 @@ export function cloudManager() {
       available = {
         keepWarm: s.keepWarm === true,
         pcm16: !!data.pcm16,
+        scenePortrait: !!data.scenePortrait,
         wide: !!data.wide,
         studio: !!data.studio,
         busy: data.busy || data.live,
@@ -128,6 +129,7 @@ export function cloudManager() {
       return (
         status === 'online' &&
         !available.busy &&
+        (!job.scene || available.scenePortrait) &&
         (job.voiceWorker !== 'local' || available.pcm16) &&
         (job.profile === 'classic' || available[job.profile]) &&
         until > Date.now() + 30000
@@ -135,7 +137,14 @@ export function cloudManager() {
     },
     touch(active) {
       if (active) lastUse = Date.now()
-      if (!active && status === 'online' && !op && !available.busy && !available.keepWarm && Date.now() - lastUse >= 300000)
+      if (
+        !active &&
+        status === 'online' &&
+        !op &&
+        !available.busy &&
+        !available.keepWarm &&
+        Date.now() - lastUse >= 300000
+      )
         command(false)
     },
     start(hours = 0.5, keepWarm = false) {

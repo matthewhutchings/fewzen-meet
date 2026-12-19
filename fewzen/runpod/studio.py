@@ -49,8 +49,11 @@ def render(path, width=512, height=512):
         device="cuda",
         param_dtype=torch.bfloat16,
     )
+    reference = path.with_name("reference.jpg")
     pipe.prepare_params(
-        cond_image_path_or_dir="portrait.jpg"
+        cond_image_path_or_dir=(
+            str(reference) if reference.is_file() else "portrait.jpg"
+        )
         if square and width >= 640
         else "business-source.png",
         target_size=(height, width),

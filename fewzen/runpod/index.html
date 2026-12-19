@@ -219,7 +219,6 @@
       <textarea id="copy" maxlength="3000" required placeholder="Paste your script here…"></textarea>
       <nav>
         <select id="format" aria-label="Output">
-          <option value="video">3D video · 1080p / 30 fps</option>
           <option id="wide" value="wide" hidden>Neural wide · 1080p30 upscaled · 260 characters</option>
           <option id="neural" value="studio" hidden>
             Neural trial · 512 × 512 / 25 fps · 260 characters
@@ -393,6 +392,9 @@
         const state = await (await request()).json()
         $('wide').hidden = !state.wide
         $('neural').hidden = !state.studio
+        if ($('format').selectedOptions[0]?.hidden)
+          $('format').value = state.wide ? 'wide' : state.studio ? 'studio' : 'voice'
+        $('format').onchange()
         $('enqueue').disabled = state.live
         $('go').disabled = state.busy || !window.VideoDecoder
         $('go').textContent = state.busy ? 'Generating · please wait' : 'Start conversation'

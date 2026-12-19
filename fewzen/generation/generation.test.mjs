@@ -494,7 +494,7 @@ test('API routing defaults to Mac speech and neural video without breaking local
     ['runpod', 'local', 'wide', 'neural'],
   )
   assert.equal(route({ text, mode: 'audio' }).worker, undefined)
-  assert.equal(route({ text, preset: 'matthew-3d' }).script.engine, '3d')
+  assert.throws(() => route({ text, preset: 'matthew-3d' }), /3D video is disabled/)
   assert.equal(route({ text, worker: 'local' }).script.engine, 'detail')
   assert.equal(route({ text, worker: 'runpod' }).speech.generator, 'Qwen 1.7B')
   assert.equal(route({ text, voice: { worker: 'runpod' } }).speech.generator, 'Qwen 1.7B')
@@ -627,4 +627,72 @@ test('hybrid dispatch completes each stage once and leaves the GPU free during c
   calls[2].emit('close', 0)
   assert.equal(j.status, 'completed')
   assert.equal(j.attempts, 1)
+})
+
+test('API retires 3D video while retaining previous work and classic audio', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const home = await mkdtemp(join(tmpdir(), 'video-policy-'))
+  const db = new DatabaseSync(join(home, 'queue.db'))
+  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  const input = { preset: 'matthew-production', text: 'Example.' }
+  const job = resolveJob(input)
+  for (const status of ['queued', 'failed', 'completed']) {
+    const id = 'gen_' + status
+    const row = {
+      id,
+      input,
+      job,
+      status,
+      result:
+        status === 'completed'
+          ? { files: { audio: 'narration.wav', timing: 'timing.json', video: 'film.mp4' } }
+          : undefined,
+    }
+    db.prepare('INSERT INTO jobs VALUES (?,?)').run(id, JSON.stringify(row))
+  }
+  db.close()
+  const service = await start(home, 0)
+  t.after(async () => {
+    service.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const api = async (path, body, code = 200) => {
+    const res = await fetch(service.url + '/v1/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const value = await res.json()
+    assert.equal(res.status, code, JSON.stringify(value))
+    return value
+  }
+  await api('queue/pause', {})
+  const caps = await api('capabilities')
+  assert.ok(!caps.engine.includes('3d'))
+  assert.deepEqual(caps.cloudProfiles, ['wide', 'studio'])
+  assert.ok(!JSON.stringify(await api('openapi.json')).includes('"3d"'))
+  assert.deepEqual(await api('presets'), caps.presets)
+  assert.equal((await api('generations/gen_queued')).status, 'paused')
+  await api('generations/gen_queued/resume', {}, 422)
+  await api('generations/gen_failed/retry', {}, 422)
+  await api('generations/gen_completed/regenerate', {}, 422)
+  assert.ok((await api('generations/gen_completed')).files.video)
+  const copy = await api('generations/gen_completed/recording-copy')
+  assert.equal((await api('generations', copy, 202)).engine, 'neural')
+  for (const opts of [
+    { engine: '3d' },
+    { avatar: { engine: '3d' } },
+    { worker: 'runpod', profile: 'classic' },
+    { worker: 'runpod', engine: '3d' },
+    ...['fast', 'production', 'cinematic', '3d'].map((name) => ({ preset: 'matthew-' + name })),
+  ]) {
+    const res = await api('generations', { text: 'Hello.', ...opts }, 422)
+    assert.match(res.error, /3D video is disabled/)
+  }
+  await api('batches', { jobs: [{ text: 'Hello.' }, input] }, 422)
+  assert.equal((await api('queue')).jobs.length, 4)
+  assert.equal(
+    (await api('generations', { worker: 'runpod', mode: 'audio', text: 'Hello.' }, 202)).profile,
+    'classic',
+  )
 })

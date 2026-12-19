@@ -183,6 +183,26 @@ def wide_available():
     )
 
 
+def scene_image(body, pcm):
+    if "portrait" not in body:
+        return None
+    encoded = body["portrait"]
+    if pcm is None or not isinstance(encoded, str) or len(encoded) > 700000:
+        raise HTTPException(422, "Expected a scene portrait with recorded speech")
+    from io import BytesIO
+    from PIL import Image
+
+    try:
+        data = base64.b64decode(encoded, validate=True)
+        with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+            if image.size != (640, 640):
+                raise ValueError()
+            image.load()
+    except (ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(422, "Expected a 640 square JPEG")
+    return data
+
+
 def narration_pcm(body):
     """Only accept bounded mono 16 kHz signed PCM for the portrait renderer."""
     if "pcm16" not in body:
@@ -257,6 +277,9 @@ async def studio_job(folder, job, text):
                     pass
                 await process.wait()
 
+    if isinstance(text, tuple):
+        text, portrait = text
+        (folder / "reference.jpg").write_bytes(portrait)
     supplied = isinstance(text, bytes)
     if supplied:
         with wave.open(str(audio), "wb") as w:
@@ -387,7 +410,7 @@ async def generate(page, engine, folder, job, lines):
         )
 
 
-def install(public, secret, page, engine, live):
+def install(public, secret, page, engine, live, before_render=None):
     root = Path("exports")
     root.mkdir(mode=0o700, exist_ok=True)
     jobs = {}
@@ -420,11 +443,13 @@ def install(public, secret, page, engine, live):
             studio=(studio_root / "ready").is_file(),
             wide=wide_available(),
             pcm16=True,
+            scenePortrait=True,
         )
 
     @api.post("", status_code=202)
     async def submit(body: dict):
         pcm = narration_pcm(body)
+        portrait = scene_image(body, pcm)
         text = "Recorded narration" if pcm is not None else body.get("text")
         if (
             not isinstance(text, str)
@@ -433,7 +458,9 @@ def install(public, secret, page, engine, live):
             or type(body.get("video")) is not bool
         ):
             raise HTTPException(422, "Enter 1–3000 characters and choose a format")
-        profile = body.get("profile", "classic")
+        profile = body.get("profile", "wide" if body["video"] else "classic")
+        if body["video"] and (profile == "classic" or body.get("engine") == "3d"):
+            raise HTTPException(422, "3D video is disabled. Use wide or studio.")
         if profile not in ("classic", "studio", "wide"):
             raise HTTPException(422, "Unknown profile")
         zoom = body.get("zoom", 1.12)
@@ -478,7 +505,7 @@ def install(public, secret, page, engine, live):
         queue.put_nowait(
             (
                 uid,
-                pcm
+                ((pcm, portrait) if portrait else pcm)
                 if pcm is not None
                 else text.strip()
                 if profile in ("studio", "wide")
@@ -518,6 +545,8 @@ def install(public, secret, page, engine, live):
                     continue
                 folder = root / uid
                 folder.mkdir()
+                if before_render:
+                    await before_render()
                 async with asyncio.timeout(1800):
                     if job["profile"] in ("studio", "wide"):
                         await studio_job(folder, job, lines)

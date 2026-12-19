@@ -14,6 +14,8 @@ Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. 
 
 ## Choosing a worker
 
+3D rendering is disabled in the API. Choose neural video on RunPod or Detail and Live on the Mac. Classic cloud audio is still available.
+
 The default for new plain video scripts is **Mac voice · RunPod video**. The other choices are **Local · Mac** and **Cloud · RunPod**. All use the same history, batches, progress, cancellation, retries, scheduling and downloads. Keep this Mac awake and Generation Studio running for dispatch, file collection and idle shutdown. The cloud queue has one GPU slot independent of the Mac workers. A queued cloud job never starts a paid GPU or switches to local automatically.
 
 On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the model assets and voice reference and sends either the prepared narration (hybrid) or the script (cloud speech) to it. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. An explicit `keepWarm: true` on the start request disables this idle timeout for that allocation only. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
@@ -64,25 +66,26 @@ For backwards compatibility, explicit `"worker":"runpod"` alone selects cloud sp
 |---|---|
 | `profile: "wide"` (default) | Neural 640px face composited and interpolated to 1080p30. Use wide, medium or close framing |
 | `profile: "studio"` | Neural 512×512 at 25 fps |
-| `profile: "classic"` | Matthew 3D at 1080p30 |
 | `mode: "audio"` | Voice only, omit profile |
 
 ## Queue performance
 
 | Preset | Engine | Default output |
 |---|---|---|
-| `matthew-fast` | 3D preview | 720p, edited camera |
-| `matthew-production` | 3D standard | 1080p, edited camera |
-| `matthew-cinematic` | 3D cinematic | 1080p, detailed hair and shadows |
 | `matthew-business` | Detail | 1080p, both cameras |
 
-These presets use 30 fps. Choose the cinematic camera separately for a moving lens. For Detail and Live only, `output.encoder` can be `software` (x264, default) or `hardware` (Apple VideoToolbox H.264 at 12 Mbps). The hardware option requires compatible macOS hardware and FFmpeg support. It changes compression and file size. It does not accelerate face generation.
+Use hybrid neural video for cinematic framing. For Detail and Live only, `output.encoder` can be `software` (x264, default) or `hardware` (Apple VideoToolbox H.264 at 12 Mbps). The hardware option requires compatible macOS hardware and FFmpeg support. It changes compression and file size. It does not accelerate face generation.
 
-The queue samples host CPU, Apple GPU and free memory every two seconds. The API exposes `resources`, `workers`, per-stage `timings` in seconds, cache reuse and active render progress. Detail FPS and ETA cover the face pass. 3D estimates cover rendering. Neither includes final delivery packaging.
+The queue samples host CPU, Apple GPU and free memory every two seconds. The API exposes `resources`, `workers`, per-stage `timings` in seconds, cache reuse and active render progress. Detail FPS and ETA cover the face pass. Estimates exclude packaging.
 
-The queue keeps a local speech process and the 3D browser warm for up to five minutes after their respective stages. The speech process reuses models for the same language and voice reference. Completed non-brief requests with the same render settings can reuse files within the server session. Changed scripts, camera settings or performance controls require a fresh render. Cancel and retry use the same job's checkpoints.
+The queue keeps a local speech process warm for up to five minutes. The speech process reuses models for the same language and voice reference. Completed non-brief requests with the same render settings can reuse files within the server session. Changed scripts, camera settings or performance controls require a fresh render. Cancel and retry use the same job's checkpoints.
 
-## Long-form 3D
+## Archived renderer
+
+<details>
+<summary>3D reference for offline development only</summary>
+
+The API rejects 3D video requests, including the historical examples below. Existing recordings can be reused in neural videos.
 
 Use **Matthew 3D** in the dashboard or send `"engine":"3d"`. The default preset for other requests is unchanged. Install the [3D lab](../three/README.md) on the renderer Mac. It uses Chrome with Metal and WebCodecs hardware H.264, FFmpeg and the local Business model. Clients only need HTTP access to the queue.
 
@@ -188,6 +191,8 @@ Select **Production · 3D 1080p** for the standard 30 fps version. The planner f
 - **Movement reference** accepts a local name from `GET /v1/capabilities` under `motionClip`. The default `none` uses generated movement. Set `gestures` to `off` to suppress imported movement too.
 - **Hand gestures** enables experimental articulated hands in rendered video. They can enter from the lower edge during emphasis. They are off by default.
 
+</details>
+
 ## Languages
 
 Set `language` at the top level or in `voice`. The nested setting wins. Send translated `text` or `lines` for exact wording. Use `brief` to have local Ollama draft in the requested language. Check the draft and preview audio before rendering video.
@@ -245,7 +250,7 @@ For the same result when retrying a submission, send a unique `Idempotency-Key` 
 }
 ```
 
-For new narration, supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30. See the 3D profiles for additional resolutions.
+For new narration, supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30.
 
 | Endpoint under /v1 | Purpose |
 |---|---|
@@ -263,7 +268,7 @@ For new narration, supply exactly one of `lines`, `text` and `brief`. Text split
 | POST /assets | Upload raw JPEG or PNG bytes using the matching Content-Type, up to 10 MiB and 8192 px per side. Pass the returned ID as room |
 | GET /files/{id}/{name} | Fetch an artifact listed in files. Byte ranges are supported |
 
-One video per renderer runs at a time. During editing, 3D rendering or packaging, the queue can start one additional job to prepare its script and narration if CPU is below 75%, GPU is below 70% and at least 5 GB is free. If GPU readings are unavailable, dispatch stays serial. Pausing stops new dispatch. Already active work can finish. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
+One video per renderer runs at a time. During editing or packaging, the queue can start one additional job to prepare its script and narration if CPU is below 75%, GPU is below 70% and at least 5 GB is free. If GPU readings are unavailable, dispatch stays serial. Pausing stops new dispatch. Already active work can finish. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
 
 ## Optional notifications
 
@@ -289,7 +294,7 @@ Other languages keep their existing Qwen or OmniVoice mapping.
 
 ```json
 {
-  "preset": "matthew-production",
+  "videoWorker": "runpod", "voiceWorker": "local",
   "voice": { "generator": "voxcpm2", "delivery": "storytelling", "takes": 3 },
   "lines": [{ "line": "It's Friday afternoon. What's changed since Monday?", "cue": "question" }]
 }
@@ -302,8 +307,7 @@ valid candidates by pace, dynamics, gaps and clipping. This is an acoustic estim
 It cannot verify the script or guarantee a human preference. See timing.json for
 selection.seed, scores and measured mid-line pauses in seconds relative to reply.
 To reuse one take, set its line seed and use one take with the same text and direction.
-3D uses the selected speech for articulation and inflections, and favours measured pauses
-for blinks, glances and breaths. To use an alternative, send
+To use an alternative, send
 `"voice":{"generator":"classic"}` or, for English, `"voice":{"generator":"omnivoice"}`
 without delivery or takes. The English classic engine is Qwen3-TTS.
 
@@ -321,3 +325,9 @@ not assess the rest of the script or detect every kind of audio noise.
 For successful checked lines, timing.json includes `selection.greetingVerified`,
 `selection.seed` and `selection.rejectedGreetings` (rejected seeds). Regenerating
 an earlier, unchecked job re-evaluates the cached voice takes.
+
+### DeepSeek chat on the queue GPU
+
+Use the private `.fewzen-avatar/cloud-queue/deepseek.env` file for the current HTTPS base URL, bearer key, model alias and stable Mac loopback URL. Keep these client settings separate from the project's OpenAI credentials. The local relay only accepts loopback connections. On other machines use the HTTPS URL. Queue pod launches refresh that URL and retain the key while the file exists. The chat service can take several minutes to install after allocation.
+
+Use `GET /v1/models` or `POST /v1/chat/completions` with the same bearer key. DeepSeek-R1-Distill-Qwen-7B Q4_K_M accepts text messages, one request at a time, with optional streaming and 8,192 tokens shared between prompt and answer. Responses can include reasoning tags. Tools and the Responses API are unsupported. A video job takes priority and may interrupt an active completion after 15 seconds. New chat requests use CPU during rendering. Retry busy or interrupted calls later. The GPU timer still applies to chat.

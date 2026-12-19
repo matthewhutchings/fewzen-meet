@@ -336,8 +336,18 @@ async def main():
             lambda m: print("Stage", m.text[:200]) if m.type == "error" else None,
         )
         await page.goto("http://127.0.0.1:8081/")
+        chat = None
+        if Path("/tmp/batch").exists() and Path("/tmp/deepseek/key").is_file():
+            import deepseek
+
+            chat = deepseek.install(public, lambda: busy())
         busy, worker = jobs.install(
-            public, secret, page, engine, lambda: client is not None
+            public,
+            secret,
+            page,
+            engine,
+            lambda: client is not None,
+            chat.video_priority if chat else None,
         )
         await serve(public, "0.0.0.0", 8080)
 

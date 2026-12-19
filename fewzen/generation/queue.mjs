@@ -1,3 +1,4 @@
+import { disabledVideo, disabledMessage, checkVideo } from './video-policy.mjs'
 import { voicePool } from './voice-pool.mjs'
 import { monitor, canOverlap } from './load.mjs'
 import { renderPool } from './render-pool.mjs'
@@ -47,6 +48,11 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       j.progress = 0
       save(j)
     }
+    if (j.status === 'queued' && disabledVideo(j.job)) {
+      j.status = 'paused'
+      j.stage = disabledMessage
+      save(j)
+    }
   }
   function waiting() {
     return [...jobs.values()].filter((j) => j.status === 'queued' && j.job.at <= Date.now()).sort(order)
@@ -77,6 +83,9 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       speech: j.job.speech ?? { generator: 'classic' },
       quality: j.job.quality,
       camera: j.job.camera,
+      scene: j.job.scene,
+      angles: j.job.angles,
+      coverage: j.job.coverage,
       timings: j.timings,
       reuse: j.reuse,
       webhookStatus: j.delivery?.status,
@@ -386,6 +395,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     }
   }
   function action(j, op) {
+    if (['retry', 'resume', 'promote'].includes(op)) checkVideo(j.job)
     if (op === 'cancel') {
       check(['running', 'queued', 'paused'].includes(j.status), 'Cannot cancel this job', 409)
       if (j.status === 'running') {

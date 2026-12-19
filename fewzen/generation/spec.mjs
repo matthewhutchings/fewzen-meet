@@ -1,4 +1,4 @@
-import { capabilities as c } from './options.mjs'
+import { apiCapabilities as c } from './video-policy.mjs'
 
 const text = { type: 'string' }
 const enumeration = (values) => ({ type: 'string', enum: values })
@@ -13,10 +13,16 @@ const script = object({
   videoWorker: enumeration(['local', 'runpod']),
   voiceWorker: enumeration(['local', 'runpod']),
   recordingFrom: text,
+  scene: text,
+  angle: text,
+  coverage: enumeration(['face', 'upper-body']),
   background: object({ type: enumeration(['office', 'transparent']) }),
   camera: object({
     style: enumeration(c.camera),
-    movement: enumeration(['slow-push']),
+    movement: enumeration(['slow-push', 'cinematic']),
+    mode: enumeration(['single', 'multi']),
+    angles: { type: 'array', items: text },
+    cuts: enumeration(['automatic']),
     tracking: { type: 'boolean' },
     framing: enumeration(['wide', 'medium', 'close']),
   }),
@@ -28,28 +34,6 @@ const script = object({
   fps: { type: 'integer', enum: [25, 30] },
   title: text,
   reference: text,
-  performance: object({
-    pose: object(
-      Object.fromEntries(
-        Object.entries(c.poseLimits).map(([key, [minimum, maximum]]) => [
-          key,
-          { type: 'number', minimum, maximum, default: 0 },
-        ]),
-      ),
-    ),
-    style: enumeration(c.style3d),
-    emotion: enumeration(c.emotion3d),
-    ...Object.fromEntries(
-      ['intensity', 'headMovement', 'eyeContact'].map((k) => [k, { type: 'number', minimum: 0, maximum: 1 }]),
-    ),
-    gestures: enumeration(['natural', 'off']),
-    blink: enumeration(['adaptive', 'off']),
-    breathing: { type: 'boolean' },
-    hands: { type: 'boolean' },
-    motionClip: enumeration(c.motionClip),
-    posture: enumeration(['standing', 'seated']),
-    seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
-  }),
   text,
   brief: text,
   preset: enumeration(Object.keys(c.presets)),
@@ -87,8 +71,8 @@ const script = object({
   lines: {
     type: 'array',
     minItems: 1,
-    maxItems: c.maxLines3d,
-    description: 'Up to 30 lines with detail/live or 2000 with 3d',
+    maxItems: c.maxLinesNeural,
+    description: 'Up to 30 lines with detail/live or 2000 with hybrid neural video',
     items: {
       ...object({
         line: { ...text, maxLength: 210 },
@@ -110,15 +94,11 @@ const script = object({
         camera: enumeration(c.camera),
         encoder: enumeration(c.encoder),
         background: enumeration(c.background),
-        followCamera: {
-          type: 'boolean',
-          description: 'Track the cinematic camera with head and eyes. Defaults to true.',
-        },
         audio: { type: 'boolean' },
         captions: { type: 'boolean' },
         review: { type: 'boolean' },
-        quality: enumeration(c.quality3d),
-        resolution: enumeration(['720p', '1080p', '2160p', '512x512']),
+        quality: enumeration(['standard', 'cinematic']),
+        resolution: enumeration(['1080p', '512x512']),
         fps: { type: 'integer', enum: [25, 30] },
       }),
       {
@@ -128,6 +108,13 @@ const script = object({
     ],
   },
 })
+const jobRef = { $ref: '#/components/schemas/Job' }
+const cloudRef = { $ref: '#/components/schemas/GPU' }
+const jobs = { type: 'array', items: jobRef }
+const jsonContent = (schema) => ({ 'application/json': { schema } })
+const flag = { type: 'boolean' }
+const number = { type: 'number' }
+const timestamp = { type: 'integer', format: 'int64', description: 'Unix milliseconds' }
 const paths = {}
 function operation(method, path, summary, code = 200, schema) {
   const parameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({
@@ -136,27 +123,57 @@ function operation(method, path, summary, code = 200, schema) {
     required: true,
     schema: text,
   }))
-  if (code === 202 && !path.startsWith('cloud/')) parameters.push({ name: 'Idempotency-Key', in: 'header', schema: text })
+  if (code === 202 && !path.startsWith('cloud/'))
+    parameters.push({ name: 'Idempotency-Key', in: 'header', schema: text })
   const op = {
+    operationId: method + '_' + path.replace(/[{}]/g, '').replace(/[^A-Za-z0-9]+/g, '_'),
     summary,
     parameters,
-    responses: { [code]: { description: summary }, default: { description: 'JSON error' } },
+    responses: {
+      [code]: { description: summary },
+      default: { description: 'JSON error', content: jsonContent(object({ error: text })) },
+    },
   }
   if (schema) op.requestBody = { required: true, content: { 'application/json': { schema } } }
   paths['/v1/' + path] ??= {}
   paths['/v1/' + path][method] = op
   return op
 }
-for (const name of ['queue', 'generations', 'presets', 'voices', 'avatars', 'capabilities', 'health'])
+for (const name of [
+  'queue',
+  'generations',
+  'presets',
+  'voices',
+  'avatars',
+  'scenes',
+  'capabilities',
+  'health',
+])
   operation('get', name, 'Read ' + name)
-operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content = { 'text/plain': { schema: text } }
+paths['/v1/scenes'].get.responses[200].content = jsonContent({
+  type: 'array',
+  items: object({ scene: text, angle: text, key: text, upperBody: flag, available: flag, preview: text }),
+})
+operation('get', 'scenes/{key}.jpg', 'Preview a registered shot').responses[200].content = {
+  'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+}
+operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content = {
+  'text/plain': { schema: text },
+}
 operation('get', 'cloud', 'Read RunPod queue worker availability')
 operation(
   'post',
   'cloud/start',
   'Start the dedicated queue GPU on this Mac',
   202,
-  object({ hours: { type: 'number', enum: [0.5, 1, 2] }, keepWarm: { type: 'boolean', default: false, description: 'Keep the GPU allocated while idle through the selected time limit.' } }),
+  object({
+    hours: { type: 'number', enum: [0.5, 1, 2] },
+    keepWarm: {
+      type: 'boolean',
+      default: false,
+      description: 'Keep the GPU allocated while idle through the selected time limit.',
+    },
+  }),
 )
 operation('post', 'cloud/stop', 'Release the idle queue GPU on this Mac', 202, object({}))
 operation('get', 'events', 'Stream queue snapshots as server-sent events')
@@ -184,11 +201,100 @@ operation('post', 'assets', 'Upload a room image', 201).requestBody = {
   required: true,
   content: { 'image/jpeg': image, 'image/png': image },
 }
+// Describe the response shapes used by clients to wait for and deliver jobs.
+for (const [url, methods] of Object.entries(paths)) {
+  for (const [method, operation] of Object.entries(methods)) {
+    const path = url.slice(4)
+    const response = operation.responses[200] ?? operation.responses[201] ?? operation.responses[202]
+    let schema
+    if (path === 'health') schema = object({ ready: flag, running: flag })
+    else if (path === 'cloud' || path.startsWith('cloud/')) schema = cloudRef
+    else if (path === 'queue' || (path === 'generations' && method === 'get'))
+      schema = object({
+        paused: flag,
+        running: flag,
+        workers: number,
+        waiting: number,
+        cloud: cloudRef,
+        jobs,
+      })
+    else if (path.startsWith('queue/')) schema = object({ paused: flag })
+    else if (path === 'batches') schema = object({ jobs })
+    else if (path === 'assets') schema = object({ id: text })
+    else if (path.endsWith('/input') || path.endsWith('/recording-copy')) schema = input
+    else if (path === 'generations' || path.startsWith('generations/')) schema = jobRef
+    else if (path === 'events') response.content = { 'text/event-stream': { schema: text } }
+    else if (path.startsWith('files/')) response.content = { '*/*': image }
+    if (schema) response.content = jsonContent(schema)
+  }
+}
 export const spec = {
   openapi: '3.0.3',
-  info: { title: 'Fewzen Generation', version: '1.0.0' },
+  info: {
+    title: 'Fewzen Generation',
+    version: '1.1.0',
+    description: 'Read GET /llms.txt first for worker selection, paid operations and recovery.',
+  },
   components: {
     schemas: {
+      GPU: object({
+        status: enumeration(['offline', 'starting', 'connecting', 'online', 'stopping', 'expired', 'error']),
+        stopAt: timestamp,
+        rateLimit: number,
+        keepWarm: flag,
+        busy: flag,
+        wide: flag,
+        studio: flag,
+        pcm16: flag,
+        scenePortrait: flag,
+        detail: text,
+      }),
+      Job: {
+        ...object({
+          id: text,
+          title: text,
+          reference: text,
+          mode: enumeration(c.mode),
+          worker: enumeration(['local', 'runpod']),
+          voiceWorker: enumeration(['local', 'runpod']),
+          engine: text,
+          profile: enumeration([...c.cloudProfiles, 'classic']),
+          canReuseRecording: flag,
+          angles: { type: 'array', items: text },
+          recordingFrom: text,
+          scene: text,
+          coverage: enumeration(['face', 'upper-body']),
+          status: enumeration([
+            'queued',
+            'paused',
+            'running',
+            'cancelling',
+            'cancelled',
+            'completed',
+            'failed',
+          ]),
+          phase: enumeration(['voice', 'gpu', 'compose']),
+          stage: text,
+          progress: number,
+          position: number,
+          attempts: number,
+          etaSeconds: number,
+          duration: number,
+          created: timestamp,
+          started: timestamp,
+          scheduledAt: timestamp,
+          finished: timestamp,
+          error: text,
+          timings: { type: 'object', additionalProperties: number },
+          files: {
+            type: 'object',
+            additionalProperties: text,
+            description:
+              'Relative download paths. Use video or presenter, audio, bundle and other keys when present.',
+          },
+        }),
+        required: ['id', 'worker', 'status', 'files'],
+      },
       Generation: {
         ...script,
         additionalProperties: false,

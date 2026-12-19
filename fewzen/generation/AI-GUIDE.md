@@ -17,10 +17,12 @@ Use this API to make Matthew videos, create narration, rerender a saved recordin
 | Best default for new speech and video | `"videoWorker":"runpod","voiceWorker":"local"` | Mac speech, RunPod neural portrait, Mac composition |
 | Same words and identical recording | `"recordingFrom":"<completed ID>"` | Reuse WAV and timings, render or reframe the portrait |
 | No cloud processing | `"worker":"local"` | Mac renderer, default Business Detail |
-| Exact pose, gaze, hands or a moving 3D camera | `"worker":"local","preset":"matthew-production"` | Local 3D at 1080p30 |
+| Off-camera presentation | `"scene":"interview","angle":"profile"` | Neural video with an angled portrait |
 | RunPod speech and video | `"worker":"runpod","voiceWorker":"runpod","profile":"wide"` | English Qwen speech and neural video |
 | Voice only | `"mode":"audio","worker":"local"` | Local WAV and M4A. Use `worker: "runpod"` for cloud speech |
 | Prepare a script only | `"mode":"script","worker":"local"` | No video or voice synthesis |
+
+**3D video is disabled.** Do not request 3D engines, presets, performance controls or classic video. Existing downloads and saved recordings remain available.
 
 **Important default.** A plain video body with only `text` uses hybrid. Explicit `"worker":"runpod"` alone with plain text uses cloud speech too. Legacy presets, avatar settings, local engines and performance controls can select the Mac renderer. For hybrid, send both worker fields in the first row and omit local presets. Confirm the response shows `worker=runpod`, `voiceWorker=local`, `profile=wide` and `engine=neural`. If routing differs from the request, inspect it before submitting anything else.
 
@@ -31,6 +33,27 @@ The default hybrid path sends the prepared narration to RunPod. Cloud speech sen
 Send `POST /v1/generations` with `Content-Type: application/json`. Pick exactly one input from `text`, `lines`, `brief` and `recordingFrom`. Use only spoken words in narration. Keep stage directions in the control fields. Preserve names, spelling and approved wording.
 
 **Prevent duplicates.** Before the first POST, save the exact JSON body and a unique `Idempotency-Key` for this logical submission. Use 1–128 letters, digits, dots, underscores or hyphens. After a timeout, repeat the identical request with the same key. Reusing a key with different input returns 409. A deliberate new version needs a new key. `reference` is a searchable client label, not a deduplication key. The queue returns HTTP 202 and a job object. Save its `id` immediately.
+
+### Photographic scenes
+
+Read `GET /v1/scenes` and use rows with `available:true`. Each row includes a relative JPEG preview URL. Check `GET /v1/cloud` for `scenePortrait:true` when the GPU is online. These jobs use Mac narration and RunPod neural video. The Mac sends a 640 × 640 JPEG crop and the corresponding audio for each take to the worker. It composites the moving face and upper shoulders into the original set and exports 1920 × 1080 at 30 fps. Gaze, hands, wardrobe and body orientation come from the selected photo.
+
+| Scene | Default angle | Second angle |
+|---|---|---|
+| podcast | host | direct |
+| executive | desk | conversation |
+| interview | chair | profile |
+| presenter | standing | close |
+| studio | main | — |
+| casual | main | — |
+
+For one shot, POST `{"scene":"interview","angle":"chair","text":"Welcome to Fewzen."}` to `/v1/generations`. Omit `scene` for the original Business setup. Private 1672 × 941 PNG masters live under `.fewzen-avatar/scenes/matthew/` using the catalogue key as the filename.
+
+The `upperBody` flag in the scene catalogue identifies angles with two motion choices. Presenter standing and Executive desk default to `"coverage":"upper-body"`. This gives the torso and sleeves more movement. Use `"coverage":"face"` for a larger face in the neural crop. Interview chair defaults to face for a steadier head angle. Select upper-body explicitly for more movement. Both preserve the same final framing. A change of coverage needs a fresh render. In automatic mode the close-up keeps face coverage. Hands and props can remain still. For Interview the worker generates two extra seconds per take to let the head settle, then trims those frames before joining the shots. Allow extra GPU time. The narrator audio and caption clock stay unchanged.
+
+For automatic angles use `{"scene":"podcast","camera":{"mode":"multi","angles":["host","direct"],"cuts":"automatic","style":"cinematic"},"text":"I used to spend longer writing up a meeting than I spent in it. Now I just ask Fewzen."}`. Omit top-level `angle` in multi mode. The angle order defaults to the table above. Under five seconds only the first angle plays. Longer scripts alternate at line breaks or quieter speech, with one continuous soundtrack. Each cut starts a new GPU take. `files.shots` gives start and exclusive end frames on the 25 fps source clock. Fixed and cinematic framing apply within each angle. For an uninterrupted fixed shot use a single angle and `camera.style="fixed"`.
+
+Use `recordingFrom` in place of `text` to keep a saved voice take. Switching scene or angle order needs a new GPU render. Reframing a retained identical performance can reuse the portrait. Omit `room`, `background`, `output.background`, tracking and 3D pose controls. Framing defaults to wide for scenes.
 
 ### Hybrid video with directed speech
 
@@ -69,17 +92,12 @@ Send `POST /v1/generations` with `Content-Type: application/json`. Pick exactly 
 }
 ```
 
-### Local 3D with camera and head control
+### Local Detail video
 
 ```json
-{
-  "worker": "local",
-  "preset": "matthew-production",
-  "text": "Welcome to Fewzen.",
-  "performance": {"pose":{"bodyYaw":10,"headYaw":3},"eyeContact":0.9,"gestures":"natural"},
-  "output": {"camera":"cinematic","followCamera":true}
-}
+{"worker":"local","preset":"matthew-business","text":"Welcome to Fewzen.","output":{"camera":"edited"}}
 ```
+
 
 ### Cloud voice and video
 
@@ -190,11 +208,11 @@ Check HTTP 200 and a nonzero size using HEAD or GET. Test downloaded archives wi
 ## 7. Options and limits
 
 - **Local speech and hybrid.** Matthew is the only voice. Language codes are `en`, `es`, `it`, `de`, `fr`, `nl`, `pl`, `pt-BR`, `sv`. Supply the actual translated wording. Selecting a language does not translate the script. Use `classic` for non-English. English VoxCPM2 supports `conversational`, `presenter` and `storytelling` with 1–3 takes. Mastering is `standard` or `studio`. A pronunciation map such as `"pronunciation":{"Fewzen":"Few-zen"}` controls spoken spelling.
-- **Lines.** Each `line` is one spoken beat, up to 210 characters. `pace` is 0.8–1.2, `pause` is 160–2400 milliseconds, `seed` is an unsigned 32-bit integer. Read valid `cue`, `emotion` and `expression` values from capabilities. Expressions cannot force a precise neural pose. Local Detail and Live accept up to 30 lines. Hybrid and local 3D support up to 2,000 beats or 200,000 input text characters, subject to the request size limit. Hybrid takes split at up to 30 seconds, preferring pauses. A visible change in motion is possible at a join.
+- **Lines.** Each `line` is one spoken beat, up to 210 characters. `pace` is 0.8–1.2, `pause` is 160–2400 milliseconds, `seed` is an unsigned 32-bit integer. Read valid `cue`, `emotion` and `expression` values from capabilities. Expressions cannot force a precise neural pose. Local Detail and Live accept up to 30 lines. Hybrid supports up to 2,000 beats or 200,000 input text characters, subject to the request size limit. Hybrid takes split at up to 30 seconds, preferring pauses. A visible change in motion is possible at a join.
 - **Drafting.** Use `brief` instead of spoken text only when the caller wants a generated script. It requires local Ollama and the configured catalogue or an inline `source`. Review claims before using the draft.
-- **Hybrid video.** The 640px square portrait is composited and interpolated to 1080p30. Choose `camera.style` or `output.camera`, never both. Values are `fixed`, `edited`, `both` and `cinematic`. Edited cuts depend on available pauses. Cinematic applies a slow push. Face tracking stabilises framing. Use `framing` once, with `wide`, `medium` or `close`, or top-level numeric `zoom` from 1 to 1.3. Use local 3D for explicit gaze, poses, hand gestures and true camera movement.
-- **Background and review.** `"output":{"background":"transparent"}` requests a large ProRes MOV on hybrid or local 3D. Omit rooms and disable HTML review. For an opaque custom room, POST raw JPEG or PNG bytes to `/v1/assets` with the exact image MIME type, up to 10 MiB and 8192 pixels per dimension. Expect HTTP 201 with `id`. Pass that as `room` on a compatible edited hybrid job. HTML review requires both cameras, audio and an opaque background. `output.audio:false` suppresses separate audio downloads, it does not mute the video.
-- **Cloud speech.** English Matthew only. Use plain text or plain line objects without local controls. Limit 3,000 characters and 30 takes per job. Newlines start takes. Neural takes split at 260 characters and classic at 600. Profiles are `wide` for neural 1080p30, `studio` for 512×512 at 25 fps and `classic` for 3D 1080p30. For cloud audio omit the video profile.
+- **Hybrid video.** The 640px square portrait is composited and interpolated to 1080p30. Choose `camera.style` or `output.camera`, never both. Values are `fixed`, `edited`, `both` and `cinematic`. Edited cuts depend on available pauses. Cinematic applies a slow push. Face tracking stabilises framing. Use `framing` once, with `wide`, `medium` or `close`, or top-level numeric `zoom` from 1 to 1.3.
+- **Background and review.** `"output":{"background":"transparent"}` requests a large ProRes MOV on hybrid video. Omit rooms and disable HTML review. For an opaque custom room, POST raw JPEG or PNG bytes to `/v1/assets` with the exact image MIME type, up to 10 MiB and 8192 pixels per dimension. Expect HTTP 201 with `id`. Pass that as `room` on a compatible edited hybrid job. HTML review requires both cameras, audio and an opaque background. `output.audio:false` suppresses separate audio downloads, it does not mute the video.
+- **Cloud speech.** English Matthew only. Use plain text or plain line objects without local controls. Limit 3,000 characters and 30 takes per job. Newlines start takes. Neural takes split at 260 characters and classic at 600. Profiles are `wide` for neural 1080p30, `studio` for 512×512 at 25 fps. The `classic` profile is audio only. For cloud audio omit the video profile.
 - **Batch and scheduling.** POST `/v1/batches` with 1–50 generation bodies under `jobs`. One invalid item rejects the batch. Use one idempotency key for the batch and track each returned `jobs[].id`. JSON is limited to 512 KiB including the entire batch. Use `priority` of `low`, `normal` or `high`. Supply `scheduledAt` as an ISO timestamp with a timezone. Scheduling does not reserve a GPU.
 
 ### Batch example for script review

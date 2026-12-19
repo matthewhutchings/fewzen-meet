@@ -8,6 +8,47 @@ import sys
 import numpy as np
 
 
+def registered_frames(folder, plan):
+    """Track the same lower-face region in the source photograph across cuts."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(folder / "portrait.mp4"))
+    frames = []
+    index = 0
+    try:
+        for frame in range(250):
+            ok, image = cap.read()
+            if not ok:
+                break
+            if index + 1 < len(plan) and frame >= plan[index + 1]["start"]:
+                index += 1
+            row = plan[index]
+            x, y, n = row["crop"]
+            ox, oy, side = row["originalCrop"]
+            scale = side / n
+            length = min(640, round(476 * scale))
+            left = int(
+                np.clip(
+                    round((ox - x) * 640 / n + 320 * scale - length / 2),
+                    0,
+                    640 - length,
+                )
+            )
+            top = int(
+                np.clip(
+                    round((oy - y) * 640 / n + 350 * scale - length / 2),
+                    0,
+                    640 - length,
+                )
+            )
+            frames.append(
+                cv2.resize(image[top : top + length, left : left + length], (224, 224))
+            )
+    finally:
+        cap.release()
+    return frames
+
+
 def measure(folder):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lab"))
     import sync_check
@@ -23,19 +64,24 @@ def measure(folder):
     )
     if len(audio) < 64000:
         return {"hold": 0}
-    video = np.frombuffer(
-        decode(
-            "portrait.mp4",
-            "-an",
-            "-vf",
-            "setpts=PTS-STARTPTS,crop=476:476:82:112,scale=224:224",
-            "-pix_fmt",
-            "bgr24",
-            "-f",
-            "rawvideo",
-        ),
-        np.uint8,
-    ).reshape(-1, 224, 224, 3)
+    sequence = folder / "composition.json"
+    plan = json.loads(sequence.read_text()) if sequence.exists() else []
+    if plan and all("originalCrop" in row for row in plan):
+        video = registered_frames(folder, plan)
+    else:
+        video = np.frombuffer(
+            decode(
+                "portrait.mp4",
+                "-an",
+                "-vf",
+                "setpts=PTS-STARTPTS,crop=476:476:82:112,scale=224:224",
+                "-pix_fmt",
+                "bgr24",
+                "-f",
+                "rawvideo",
+            ),
+            np.uint8,
+        ).reshape(-1, 224, 224, 3)
     v, a = sync_check.encode(sync_check.model(), video, audio)
     score = sync_check.measure(v, a)
     lag = score["lip_delay_ms"]

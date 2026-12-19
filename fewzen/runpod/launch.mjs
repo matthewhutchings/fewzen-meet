@@ -62,7 +62,15 @@ const pod = await call('pods', {
   cmd: ['sleep ' + Math.ceil(hours * 3600)],
   stopAt,
 })
-writeFileSync(state, JSON.stringify({ id: pod.id, stopAt, keepWarm: batch && process.argv.includes('--keep-warm'), pass: randomBytes(32).toString('hex') }))
+writeFileSync(
+  state,
+  JSON.stringify({
+    id: pod.id,
+    stopAt,
+    keepWarm: batch && process.argv.includes('--keep-warm'),
+    pass: randomBytes(32).toString('hex'),
+  }),
+)
 console.log('Allocated', pod.id, 'USD/hr', pod.cost, 'automatic stop', stopAt)
 const run = (...args) =>
   execFileSync(process.execPath, ['fewzen/runpod/control.mjs', ...args], {
@@ -94,6 +102,7 @@ try {
   run('upload')
   run('code')
   if (batch) run('pro-trial')
+  if (batch && existsSync(dir + '/deepseek.env')) run('deepseek')
   await waitFor("grep -q '^DONE' /tmp/setup.log && echo READY", 600000)
   run('engine')
   run('serve')

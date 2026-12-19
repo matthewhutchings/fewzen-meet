@@ -9,11 +9,14 @@ import { createReadStream } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import { shots, catalogue, jpeg } from './scenes.mjs'
 import { spec } from './spec.mjs'
+import { chat } from './chat.mjs'
 import { cloudManager } from './cloud.mjs'
 import { recordingCopy } from './routing.mjs'
 import { queue } from './queue.mjs'
-import { capabilities, presets, check, keys } from './options.mjs'
+import { apiCapabilities as capabilities } from './video-policy.mjs'
+import { check, keys } from './options.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const mime = {
@@ -155,6 +158,17 @@ export async function start(home, port, address, cloud = null) {
       )
       check(h.host === host && (!h.origin || h.origin === 'http://' + host), 'Use the local dashboard', 403)
       const path = new URL(req.url, 'http://' + host).pathname
+      if ((req.method === 'GET' && path === '/v1/models') || (post && path === '/v1/chat/completions'))
+        return await chat(req, res, path, body)
+      if (read && path === '/v1/scenes') return send(catalogue())
+      if (read && path.startsWith('/v1/scenes/')) {
+        const shot = shots.find((s) => path === '/v1/scenes/' + s.key + '.jpg')
+        check(shot && catalogue().some((s) => s.key === shot.key && s.available), 'Shot unavailable', 404)
+        res.setHeader('Content-Type', 'image/jpeg')
+        res.setHeader('Cache-Control', 'private, max-age=300')
+        res.end(await jpeg(shot, true))
+        return
+      }
       if (read && path === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
         res.end(await readFile(new URL('./index.html', import.meta.url)))
@@ -171,7 +185,7 @@ export async function start(home, port, address, cloud = null) {
         check(cloud, 'GPU management disabled', 503)
         check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
         const data = await json(req)
-        keys(data, path.endsWith('/start') ? ['hours','keepWarm'] : [])
+        keys(data, path.endsWith('/start') ? ['hours', 'keepWarm'] : [])
         check(data.keepWarm === undefined || typeof data.keepWarm === 'boolean', 'Use a boolean keepWarm')
         if (path.endsWith('/stop'))
           check(!q.cloudRunning(), 'Wait for cloud jobs to finish or cancel them first', 409)
@@ -202,7 +216,7 @@ export async function start(home, port, address, cloud = null) {
         if (path === '/v1/queue' || path === '/v1/generations') return send(q.list())
         if (path === '/v1/capabilities') return send(capabilities)
         if (path === '/v1/openapi.json') return send(spec)
-        if (path === '/v1/presets') return send(presets)
+        if (path === '/v1/presets') return send(capabilities.presets)
         if (path === '/v1/avatars') return send(capabilities.portrait)
         if (path === '/v1/voices') return send(capabilities.voice)
         if ((m = path.match(/^\/v1\/generations\/([\w-]+)\/recording-copy$/))) {

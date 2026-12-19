@@ -357,6 +357,21 @@
           <div id="hybridFields" hidden>
             <div class="pair">
               <label
+                >Scene<select id="scene">
+                  <option value="">Business · original</option>
+                </select></label
+              >
+              <label id="angleRow" hidden>Angle<select id="angle"></select></label>
+            </div>
+            <label id="coverageRow" hidden
+              >Neural motion<select id="coverage">
+                <option value="upper-body">Upper body · wider movement</option>
+                <option value="face">Face · maximum detail</option>
+              </select></label
+            >
+            <div id="shotPreview" style="display: flex; gap: 6px; margin-top: 8px"></div>
+            <div class="pair">
+              <label
                 >Neural camera<select id="neuralCamera">
                   <option value="edited">Edited · cuts at pauses</option>
                   <option value="cinematic">Cinematic · slow push</option>
@@ -381,7 +396,6 @@
               >Cloud video<select id="cloudProfile">
                 <option value="wide">Neural wide · 1080p30</option>
                 <option value="studio">Neural square · 512px / 25 fps</option>
-                <option value="classic">Matthew 3D · 1080p30</option>
               </select></label
             >
             <label id="framingRow"
@@ -593,7 +607,57 @@
     }
     const hybrid = () => $('worker').value === 'hybrid'
     const remote = () => $('worker').value === 'runpod'
+    let catalogue = []
+    function selectScene() {
+      const scene = $('scene').value,
+        options = catalogue.filter((s) => s.scene === scene && s.available)
+      $('angle').replaceChildren(
+        ...options.map((s) => new Option(s.angle[0].toUpperCase() + s.angle.slice(1), s.angle)),
+      )
+      if (options.length === 2) $('angle').add(new Option('Auto · both angles', 'multi'))
+      $('angleRow').hidden = !scene
+      $('coverage').value = scene === 'interview' ? 'face' : 'upper-body'
+      $('framing').value = scene ? 'wide' : 'medium'
+      showShot()
+      workerOptions()
+    }
+    function showShot() {
+      const angle = $('angle').value
+      $('coverageRow').hidden = !catalogue.some(
+        (s) => s.scene === $('scene').value && s.upperBody && (angle === 'multi' || s.angle === angle),
+      )
+      $('shotPreview').replaceChildren(
+        ...catalogue
+          .filter(
+            (s) => s.available && s.scene === $('scene').value && (angle === 'multi' || s.angle === angle),
+          )
+          .map((s) => {
+            const img = new Image()
+            img.src = s.preview
+            img.alt = s.scene + ' · ' + s.angle
+            img.style = 'min-width:0;width:100%;border-radius:8px'
+            return img
+          }),
+      )
+    }
+    function applyScene(obj) {
+      if (!$('scene').value) return
+      delete obj.room
+      delete obj.output.background
+      delete obj.output.camera
+      delete obj.output.review
+      delete obj.angle
+      delete obj.zoom
+      obj.scene = $('scene').value
+      delete obj.coverage
+      if (!$('coverageRow').hidden) obj.coverage = $('coverage').value
+      obj.camera = { style: $('neuralCamera').value, framing: $('framing').value }
+      if ($('angle').value === 'multi') obj.camera.mode = 'multi'
+      else obj.angle = $('angle').value
+    }
     function workerOptions() {
+      const scene = hybrid() && $('scene').value
+      for (const id of ['neuralBackground', 'neuralTracking']) $(id).closest('label').hidden = !!scene
       const cloud = remote(),
         wide = $('cloudProfile').value === 'wide'
       $('mode').querySelector('[value=script]').disabled = cloud
@@ -609,19 +673,21 @@
           (id === 'quality3d' ? $('engine').value !== '3d' : id === 'encoder' && $('engine').value === '3d')
       $('acting').hidden = $('posing').hidden = hybrid() || $('engine').value !== '3d'
       $('room').disabled = hybrid()
-        ? !video || $('neuralBackground').value === 'transparent'
+        ? !!scene || !video || $('neuralBackground').value === 'transparent'
         : $('engine').value === '3d'
       $('room').closest('label').hidden = $('room').disabled
       $('presetRow').hidden = cloud || hybrid()
       $('profileRow').hidden = hybrid() || $('mode').value !== 'video'
       $('framingRow').hidden = $('mode').value !== 'video' || (!hybrid() && !wide)
-      $('cloudNote').textContent = hybrid()
-        ? 'Mac narration goes to RunPod for a 640px portrait. This Mac finishes the 1080p30 video. Camera moves change framing only.'
-        : 'Matthew · English. ' +
-          ($('mode').value === 'video' && wide
-            ? '640px neural render enlarged to 1080p with motion interpolation. '
-            : '') +
-          'Scripts go to RunPod. Completed files stay on this Mac.'
+      $('cloudNote').textContent = scene
+        ? 'RunPod animates the face and shoulders from a cropped photo. The full set stays in place. Auto changes angle on clips of 5 seconds or longer. Copy to RunPod applies this scene to saved audio.'
+        : hybrid()
+          ? 'Mac narration goes to RunPod for a 640px portrait. This Mac finishes the 1080p30 video. Camera moves change framing only.'
+          : 'Matthew · English. ' +
+            ($('mode').value === 'video' && wide
+              ? '640px neural render enlarged to 1080p with motion interpolation. '
+              : '') +
+            'Scripts go to RunPod. Completed files stay on this Mac.'
       change()
     }
     for (const id of ['worker', 'mode', 'cloudProfile', 'neuralBackground']) $(id).onchange = workerOptions
@@ -663,6 +729,7 @@
             framing: $('framing').value,
           }
           obj.output = { background: $('neuralBackground').value }
+          applyScene(obj)
         }
         if ($('title').value.trim()) obj.title = $('title').value.trim()
         if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
@@ -808,7 +875,12 @@
         el('h3', j.title),
         el(
           'small',
-          [meta, j.mode === 'video' ? [j.engine, j.quality, j.camera].filter(Boolean).join(' / ') : '']
+          [
+            meta,
+            j.mode === 'video'
+              ? [j.engine, j.quality, j.scene, j.angles?.join(' + '), j.camera].filter(Boolean).join(' / ')
+              : '',
+          ]
             .filter(Boolean)
             .join(' · '),
         ),
@@ -874,9 +946,10 @@
               $('worker').value = 'hybrid'
               $('mode').value = 'video'
               workerOptions()
+              applyScene(obj)
               load(obj)
               $('hint').textContent =
-                'Reuses the saved recording. A new performance sends narration to RunPod. Cinematic adds a slow push without 3D eye direction. Submit to queue this copy.'
+                'Reuses the saved recording. A new performance sends narration to RunPod. Cinematic adds a slow push. Submit to queue this copy.'
               return
             }
             if (op === 'input') {
@@ -904,11 +977,12 @@
         button('Move first', 'promote')
         button('Pause', 'pause')
       }
-      if (j.status === 'paused') button('Resume', 'resume')
-      if (['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
+      const disabled3d = j.mode === 'video' && j.engine === '3d'
+      if (!disabled3d && j.status === 'paused') button('Resume', 'resume')
+      if (!disabled3d && ['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
       if (['running', 'queued', 'paused'].includes(j.status)) button('Cancel', 'cancel')
       if (j.status === 'completed' && j.canReuseRecording) button('Copy to RunPod', 'recording-copy')
-      button('Edit copy', 'input')
+      if (!disabled3d) button('Edit copy', 'input')
       box.append(actions)
       if (j.files.bundle) {
         const details = el('details')
@@ -946,9 +1020,11 @@
       $('gpuInfo').textContent =
         gpu.detail ||
         (allocated ? 'Stops by ' + new Date(gpu.stopAt).toLocaleTimeString() + ' · ' : '') +
-          (allocated && gpu.keepWarm ? 'Reserved for the full session, including idle time.' : mac
-            ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
-            : 'Start the GPU on the Mac. Cloud jobs wait while offline.')
+          (allocated && gpu.keepWarm
+            ? 'Reserved for the full session, including idle time.'
+            : mac
+              ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
+              : 'Start the GPU on the Mac. Cloud jobs wait while offline.')
       $('gpuControls').hidden = !mac
       $('hours').hidden = $('startGPU').hidden = allocated || ['starting', 'stopping'].includes(gpu.status)
       $('stopGPU').hidden = !allocated || ['starting', 'stopping'].includes(gpu.status)
@@ -998,16 +1074,12 @@
     }
     async function boot() {
       caps = await api('/v1/capabilities')
-      for (const k of [
-        ...fields,
-        'motionClip',
-        'style3d',
-        'emotion3d',
-        'quality3d',
-        'camera',
-        'priority',
-        'preset',
-      ]) {
+      catalogue = await api('/v1/scenes').catch(() => [])
+      for (const name of new Set(catalogue.filter((s) => s.available).map((s) => s.scene)))
+        $('scene').add(new Option(name[0].toUpperCase() + name.slice(1), name))
+      $('scene').onchange = selectScene
+      $('angle').onchange = showShot
+      for (const k of [...fields, 'camera', 'priority', 'preset']) {
         for (const name of k === 'preset' ? Object.keys(caps.presets) : caps[k]) {
           const title =
             caps.languageLabels?.[name] ||
@@ -1015,55 +1087,9 @@
               .split('-')
               .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
               .join(' ')
-          const profileNames = {
-            'matthew-fast': 'Fast · 3D 720p',
-            'matthew-production': 'Production · 3D 1080p',
-            'matthew-cinematic': 'Cinematic · 3D 1080p',
-            'matthew-business': 'Business · Detail',
-          }
-          $(k).add(
-            new Option(
-              profileNames[name] ?? (name === '3d' ? '3D' : name === 'matthew-3d' ? 'Matthew 3D' : title),
-              name,
-            ),
-          )
+          $(k).add(new Option(name === 'matthew-business' ? 'Business · Detail' : title, name))
         }
       }
-      const poses = {
-        neutral: {},
-        presenter: { bodyYaw: -24, headYaw: 0, bodyPitch: 2, bodyRoll: -2, headRoll: -2, x: 15 },
-        interview: { bodyYaw: 25, headYaw: 11, headRoll: 3, headPitch: 2, x: -16, y: -2 },
-      }
-      const poseLabels = {
-        bodyYaw: 'Body turn °',
-        headYaw: 'Head turn °',
-        bodyPitch: 'Body lean °',
-        headPitch: 'Chin down °',
-        bodyRoll: 'Body tilt °',
-        headRoll: 'Head tilt °',
-        x: 'Horizontal %',
-        y: 'Vertical %',
-      }
-      for (const [id, [min, max]] of Object.entries(caps.poseLimits)) {
-        const label = document.createElement('label')
-        label.textContent = poseLabels[id]
-        const field = document.createElement('input')
-        Object.assign(field, { type: 'number', min, max, step: 'any', value: 0, id })
-        field.oninput = () => {
-          $('posePreset').value = 'custom'
-        }
-        label.append(field)
-        $('poseFields').append(label)
-      }
-      $('posePreset').onchange = () => {
-        const pose = poses[$('posePreset').value]
-        for (const id of Object.keys(caps.poseLimits)) $(id).value = pose[id] ?? 0
-      }
-      for (const key of ['intensity', 'eyeContact', 'headMovement'])
-        $(key).value = caps.performanceDefaults[key]
-      $('style3d').value = caps.performanceDefaults.style
-      $('motionSeed').value = caps.performanceDefaults.seed
-      $('quality3d').value = 'standard'
       $('camera').onchange = cameraOptions
       $('engine').onchange = profile
       englishChoice = caps.englishGenerator
@@ -1075,6 +1101,19 @@
       $('preset').onchange = preset
       preset()
       workerOptions()
+      // Review links preselect only the registered scene and camera. Never submit.
+      const params = new URLSearchParams(location.search)
+      const shot = catalogue.find((s) => s.available && s.key === params.get('shot'))
+      if (shot) {
+        $('scene').value = shot.scene
+        selectScene()
+        $('angle').value =
+          params.get('mode') === 'multi' && $('angle').querySelector('[value=multi]') ? 'multi' : shot.angle
+        if (['face', 'upper-body'].includes(params.get('coverage')))
+          $('coverage').value = params.get('coverage')
+        $('neuralCamera').value = $('angle').value === 'multi' ? 'edited' : 'cinematic'
+        showShot()
+      }
       await refresh()
       setInterval(
         () =>

@@ -14,6 +14,33 @@ from jobs import abrupt, phrases, speech, split
 
 
 class QueueAudio(unittest.IsolatedAsyncioTestCase):
+    def test_portrait(self):
+        from io import BytesIO
+        from PIL import Image
+
+        def picture(size, fmt):
+            buf = BytesIO()
+            Image.new("RGB", size).save(buf, format=fmt)
+            return jobs.base64.b64encode(buf.getvalue()).decode()
+
+        valid = picture((640, 640), "JPEG")
+        self.assertEqual(
+            jobs.scene_image({"portrait": valid}, b"pcm"), jobs.base64.b64decode(valid)
+        )
+        self.assertIsNone(jobs.scene_image({}, None))
+        for data in (
+            picture((640, 640), "PNG"),
+            picture((20, 40), "JPEG"),
+            "",
+            "!",
+            "A" * 700001,
+            None,
+        ):
+            with self.assertRaises(jobs.HTTPException):
+                jobs.scene_image({"portrait": data}, b"pcm")
+        with self.assertRaises(jobs.HTTPException):
+            jobs.scene_image({"portrait": valid}, None)
+
     def test_supplied_narration(self):
         pcm = bytes(32000)
         req = dict(
@@ -44,6 +71,10 @@ class QueueAudio(unittest.IsolatedAsyncioTestCase):
                 ) as client:
                     req = dict(video=True, profile="wide", text="Hello.")
                     self.assertTrue((await client.get("/jobs")).json()["wide"])
+                    for override in [{"profile": "classic"}, {"engine": "3d"}]:
+                        response = await client.post("/jobs", json={**req, **override})
+                        self.assertEqual(response.status_code, 422)
+                        self.assertIn("disabled", response.json()["detail"])
                     for z in [0.5, 1.4, True, "1.2"]:
                         self.assertEqual(
                             (

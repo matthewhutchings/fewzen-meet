@@ -1,3 +1,4 @@
+import { shots } from './scenes.mjs'
 import { remote } from './remote.mjs'
 import { createInterface } from 'node:readline'
 import { captionCues } from './captions.mjs'
@@ -107,6 +108,7 @@ function requestRender(kind = 'render3d') {
 }
 async function produce(job) {
   const cloud = job.worker === 'runpod'
+  const portraitFiles = job.scene ? ['portrait.mp4', 'shots.json'] : ['portrait.mp4']
   const hybrid = cloud && job.voiceWorker === 'local'
   const files = { script: 'script.json', transcript: 'script.txt' }
   if (!hybrid || job.prepareOnly) update('Preparing script', 2)
@@ -136,7 +138,14 @@ async function produce(job) {
       await save(
         'script.json',
         JSON.stringify(
-          { ...script, speech: job.speech, mastering: job.mastering, performance: job.performance },
+          {
+            ...script,
+            scene: job.scene,
+            angles: job.angles,
+            speech: job.speech,
+            mastering: job.mastering,
+            performance: job.performance,
+          },
           null,
           2,
         ) + '\n',
@@ -195,7 +204,7 @@ async function produce(job) {
     if (!(duration > 0 && timing.length)) throw Error('Incomplete narration')
     if (job.prepareOnly) {
       // Reframe a previously downloaded portrait without another paid inference.
-      if (job.recordingFrom && (await reuse(job.recordingFrom, ['portrait.mp4'])))
+      if (job.recordingFrom && !job.newPerformance && (await reuse(job.recordingFrom, portraitFiles)))
         await writeFile(path('.cloud-done'), '')
       return
     }
@@ -277,12 +286,19 @@ async function produce(job) {
       if (hybrid) {
         if (job.renderOnly || !process.env.FEWZEN_POOL)
           await stage('cloud', async () => {
-            if (await reuse(job.reuseVideo, ['portrait.mp4'])) return 'cache'
+            if (await reuse(job.reuseVideo, portraitFiles)) return 'cache'
             await remote(job, { path, save, run, update })
           })
         if (job.renderOnly) return
         await stage('compose', async () => {
           if (await reuse(job.reuseVideo, views)) return 'cache'
+          if (job.scene) {
+            const sequence = (await read('shots.json')).map(({ start, angle, crop }) => {
+              const { file, originalCrop } = shots.find((s) => s.scene === job.scene && s.angle === angle)
+              return { start, file, originalCrop, crop: crop ?? originalCrop }
+            })
+            await save('composition.json', JSON.stringify(sequence))
+          }
           update('Checking lip sync', 77)
           await run(join(local, 'env/bin/python'), ['fewzen/generation/alignment.py', dir])
           const { hold } = await read('alignment.json')
@@ -292,6 +308,7 @@ async function produce(job) {
               'fewzen/runpod/wide.py',
               path('portrait.mp4'),
               path(name),
+              ...(job.scene ? ['--sequence', path('composition.json')] : []),
               '--hold',
               String(hold),
               '--narration',
@@ -327,6 +344,7 @@ async function produce(job) {
       }
     }
     update('Creating preview', 94)
+    if (job.scene) files.shots = 'shots.json'
     if (job.camera !== 'fixed') files.video = film
     if (['fixed', 'both'].includes(job.camera)) files.presenter = presenter
     if (job.review) {

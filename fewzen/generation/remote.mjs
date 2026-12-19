@@ -1,34 +1,35 @@
+import { shots, jpeg, shotPlan } from './scenes.mjs'
 import { client, session } from './cloud.mjs'
 import { randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, openSync, readSync, closeSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { stat, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 // Each non-final take contains an integral number of 25 fps frames.
 // Prefer the middle of a speech pause so long scripts cut between words.
-export function takes(seconds, timing) {
+export function takes(seconds, timing, preroll = 0) {
   const clips = []
   const stops = timing.slice(1).map((row, i) => Math.round((row.reply + timing[i].end) * 12.5))
   const frames = Math.ceil(seconds * 25 - 1e-8)
   for (let start = 0; start < frames;) {
     const end =
-      frames - start <= 750
+      frames - start <= 750 - preroll
         ? frames
-        : (stops.findLast((n) => n > start + 375 && n <= start + 725) ?? start + 725)
+        : (stops.findLast((n) => n > start + 375 && n <= start + 725 - preroll) ?? start + 725 - preroll)
     clips.push({ start, end })
     start = end
   }
   return clips
 }
 
-async function pcm(path, { start, end }) {
+async function pcm(path, { start, end }, preroll = 0) {
   const f = await open(path, 'r')
   try {
     const buf = Buffer.alloc((end - start) * 1280)
     const { bytesRead } = await f.read(buf, 0, buf.length, start * 1280)
     if (bytesRead <= buf.length - 1280) throw Error('Truncated narration')
-    return buf.toString('base64')
+    return (preroll ? Buffer.concat([Buffer.alloc(preroll * 1280), buf]) : buf).toString('base64')
   } finally {
     await f.close()
   }
@@ -36,7 +37,8 @@ async function pcm(path, { start, end }) {
 
 export async function remote(job, { path, save, run, update }, s = session(), api = client(s)) {
   const supplied = job.voiceWorker === 'local'
-  let lines = job.script.lines
+  let lines = job.script.lines,
+    sequence
   if (supplied) {
     await run('ffmpeg', [
       '-v',
@@ -53,7 +55,46 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
       path('part-speech.pcm'),
     ])
     const { size } = await stat(path('part-speech.pcm'))
-    lines = takes(size / 32000, JSON.parse(await readFile(path('timing.json'), 'utf8')))
+    const rows = JSON.parse(await readFile(path('timing.json'), 'utf8'))
+    // A short silent lead absorbs the model's initial turn toward the lens.
+    // Discard it before concatenating so all saved timings stay on the narration clock.
+    const preroll = job.scene === 'interview' ? 50 : 0
+    if (job.angles?.length > 1) {
+      // Only read the short windows around candidate edits, even on hour-long jobs.
+      const fd = openSync(path('part-speech.pcm'), 'r')
+      try {
+        lines = shotPlan(Math.ceil(size / 1280), rows, (start, end) => {
+          const buf = Buffer.alloc(end - start)
+          if (readSync(fd, buf, 0, buf.length, start) !== buf.length) throw Error('Truncated edit window')
+          return buf
+        })
+      } finally {
+        closeSync(fd)
+      }
+    } else lines = takes(size / 32000, rows, preroll)
+    if (job.scene) {
+      if (!(await (await api()).json()).scenePortrait)
+        throw Error('Upgrade RunPod worker for scene portraits')
+      // Keep the original registration across retries and offline reframing.
+      try {
+        sequence = JSON.parse(await readFile(path('shots.json'), 'utf8'))
+        lines = sequence
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e
+        sequence = lines.map(({ start, end }, i) => {
+          const angle = job.angles[i % job.angles.length]
+          const shot = shots.find((s) => s.scene === job.scene && s.angle === angle)
+          return {
+            start,
+            end,
+            angle,
+            preroll,
+            crop: job.coverage === 'upper-body' ? (shot.bodyCrop ?? shot.crop) : shot.crop,
+          }
+        })
+        await save('shots.json', JSON.stringify(sequence))
+      }
+    }
   }
   const timing = []
   const video = job.mode === 'video'
@@ -107,7 +148,15 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
         const requestId = prev?.pod === s.id ? prev.requestId : randomUUID().replaceAll('-', '')
         await save(checkpoint, JSON.stringify({ requestId, pod: s.id }))
         progress('Submitting', 0)
-        const source = supplied ? { pcm16: await pcm(path('part-speech.pcm'), lines[i]) } : { text: line }
+        const warmup = sequence?.[i]?.preroll ?? 0
+        const source = supplied
+          ? { pcm16: await pcm(path('part-speech.pcm'), lines[i], warmup) }
+          : { text: line }
+        if (job.scene) {
+          const { angle, crop } = sequence[i]
+          const shot = shots.find((s) => s.scene === job.scene && s.angle === angle)
+          source.portrait = (await jpeg({ ...shot, crop: crop ?? shot.originalCrop })).toString('base64')
+        }
         let j = await retry(async () =>
           (
             await api('', 'POST', { ...source, video, profile: job.profile, zoom: job.zoom, requestId })
@@ -136,7 +185,29 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
             await rename(path(name + '.tmp'), path(name))
           })
         }
-        result = { seconds: j.seconds, voice: j.voice, render: j.render ?? 0 }
+        if (warmup) {
+          const dest = path(key + '.mp4')
+          const trimmed = path(key + '.cut.mp4')
+          await run('ffmpeg', [
+            '-v',
+            'error',
+            '-y',
+            '-i',
+            dest,
+            '-an',
+            '-vf',
+            'trim=start_frame=' + warmup + ',setpts=PTS-STARTPTS',
+            '-c:v',
+            'libx264',
+            '-crf',
+            '12',
+            '-preset',
+            'fast',
+            trimmed,
+          ])
+          await rename(trimmed, dest)
+        }
+        result = { seconds: j.seconds - warmup / 25, voice: j.voice, render: j.render ?? 0 }
         if (!(result.seconds > 0)) throw Error('Invalid cloud duration')
         await save(key + '.json', JSON.stringify(result))
         await api('/' + activeId, 'DELETE').catch(() => {})
