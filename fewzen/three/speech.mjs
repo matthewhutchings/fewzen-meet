@@ -260,8 +260,9 @@ export function timeline(lines, features = null) {
     for (let i = 0; i < 5; i++) shape[i] /= weight
     const seal = Math.max(center.p[5], 0.48 * (sample(t - 0.014).p[5] + sample(t + 0.014).p[5]))
     shape[0] = (0.74 * shape[0] + 0.26 * center.p[0]) * (1 - seal)
-    const rounding = 0.38 * center.p[1] + 0.44 * shape[1] + 0.18 * sample(t + 0.03).p[1]
-    shape[1] = Math.min(1, rounding * 1.19) * (1 - 0.66 * seal)
+    // Lip protrusion can lead the jaw into a rounded vowel.
+    const rounding = 0.37 * center.p[1] + 0.39 * shape[1] + 0.24 * sample(t + 0.052).p[1]
+    shape[1] = Math.min(1, rounding * 1.29) * (1 - 0.66 * seal)
     for (const i of [3, 4]) shape[i] = Math.max(shape[i], 0.91 * center.p[i]) * (1 - seal)
     shape[5] = seal
     if (features) {
@@ -270,8 +271,16 @@ export function timeline(lines, features = null) {
       const jawLevel =
         (acoustics(features, t - 0.04).level + f.level + acoustics(features, t + 0.085).level) / 3
       hinge *= 0.2 + 0.8 * blend(jawLevel * 1.45)
-      shape[0] *= drive
+      const vowel = blend((center.p[0] - 0.24) / 0.42)
+      const stress = vowel * f.open * (1 - f.hiss) * (1 - seal)
+      const opening = shape[0] * drive
+      // Retain short consonants. The jaw carries more of an accented opening
+      // than the upper lip, which stays near the teeth on rounded vowels.
+      shape[0] = clamp(opening + stress * (0.34 * opening + 0.09) + 0.045 * rounding * drive * (1 - seal))
+      hinge = clamp(hinge * (1 + 0.24 * stress) + 0.09 * stress)
+      shape[2] *= 1 - 0.52 * rounding
       for (let i = 1; i < 5; i++) shape[i] *= 0.18 + 0.82 * drive
+      shape[1] = Math.max(shape[1], 0.56 * rounding * (1 - seal) * acoustics(features,t + 0.067).level)
     }
     const cues = { dental: 0, back: 0, groove: 0 }
     for (const { target, at, dwell } of gestures) {

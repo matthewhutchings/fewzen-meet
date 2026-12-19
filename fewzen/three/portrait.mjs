@@ -1,3 +1,4 @@
+import { handRig } from './hands.mjs'
 import { dentalRig, refineLips } from './oral.mjs'
 import { strandGroom } from './groom.mjs'
 import { faceMuscles, muscleTargets, neckMuscles, neckOffset, muscleView } from './muscles.mjs'
@@ -24,7 +25,7 @@ export const shape = {
   mouthBite: (s) => s.shape[3],
   mouthSmile: (s) => s.smile,
   lipUpperLift: (s) =>
-    clamp((0.28 * s.shape[0] + 0.37 * s.shape[2] + 0.62 * s.shape[3] + 0.1 * s.smile) * (1 - s.shape[5])),
+    clamp((0.23 * s.shape[0] + 0.29 * s.shape[2] + 0.62 * s.shape[3] + 0.1 * s.smile) * (1 - s.shape[5])),
   lipLowerDrop: (s) => s.shape[0] * (1 - s.shape[3]) * (1 - s.shape[5]),
   lipRollUpper: (s) => clamp(0.51 * s.shape[5] + 0.32 * s.shape[1]),
   lipRollLower: (s) => clamp(0.64 * s.shape[5] + 0.75 * s.shape[3]),
@@ -231,19 +232,19 @@ export async function portrait() {
     // Apply the mandibular arc about the condyles. Blend to the measured
     // speaking displacement near the lip, where soft tissue moves separately.
     const mandible = ease((y - 509) / 96) * ease((z + 54) / 92)
-    const angle = 0.134 * jaw * mandible
+    const angle = 0.148 * jaw * mandible
     const dy = (z + 47) * sin(angle) + (y - 458) * (cos(angle) - 1)
     const dz = (z + 47) * (cos(angle) - 1) - (y - 458) * sin(angle)
     const lift = gauss(q, 0.86)
     x +=
-      q * lip * (-16 * r + 9 * e) + affect * (0.53 * m * data.smile[i][0] + 0.23 * j * data.speaking[i][0])
+      q * lip * (-19 * r + 10 * e) + affect * (0.53 * m * data.smile[i][0] + 0.23 * j * data.speaking[i][0])
     y +=
       mix(dy, 0.62 * j * data.speaking[i][1], lip) +
       lip *
         (r * (5 + 2 * q * q - 1.5 * low) - e * (1 - low) * 3 - b * low * 5 + seal * (1 - 2 * low) * 1.4) *
         lift
     y += m * affect * mix(0.53 * data.smile[i][1], -2 - 9 * clamp(q * q), lip)
-    z += dz * (1 - 0.77 * lip) + near * (17 * r - 4 * e - 9 * b * low + 2 * m + 3 * seal)
+    z += dz * (1 - 0.77 * lip) + near * (20 * r - 4 * e - 9 * b * low + 2 * m + 3 * seal)
     if (inside) {
       const ix = bottom ? lower.indexOf(i) : upper.indexOf(i)
       const a = points[upper[ix]],
@@ -251,14 +252,14 @@ export async function portrait() {
       const arc = sin((PI * ix) / 10)
       // Both lip margins converge on exactly the same seam during a seal.
       const opening =
-        arc ** 0.83 * (0.14 * (1 - seal) + 38 * j + 6 * roundGap - 3 * b - 29 * roundGap * (1 - arc ** 2))
+        arc ** 0.83 * (0.14 * (1 - seal) + 44 * j + 6 * roundGap - 3 * b - 29 * roundGap * (1 - arc ** 2))
       x += q * r * (1 - 2 * q * q)
       const margin =
         (a[1] + l[1]) / 2 + 11 * j * (1 - arc) - m * (1 + 6 * q * q) + r * (5 + 1.5 * q * q) - 3 * e * arc
-      y = margin - 6.8 * j * arc - 3 * roundGap * arc + (bottom ? opening : 0)
+      y = margin - 6.1 * j * arc - 1.6 * roundGap * arc + (bottom ? opening : 0)
       z =
         mix(a[2], l[2], 0.5) +
-        r * (17 - 5 * q * q) -
+        r * (20 - 5 * q * q) -
         4 * e +
         2 * m +
         3 * seal -
@@ -325,9 +326,9 @@ export async function portrait() {
     chinRaise: (s) => (s.motion?.tension ?? 0) * (1 - s.shape[0]),
     browInner: (s) => clamp(0.72 * s.lift + 0.4 * s.question + 0.18 * s.think + 0.24 * s.cheek),
     browLeft: (s) =>
-      clamp(0.67 * s.lift + 0.16 * s.tilt + 0.43 * s.think + 0.32 * s.question + 0.11 * s.smile),
+      clamp(0.67 * s.lift + 0.29 * s.tilt + 0.43 * s.think + 0.32 * s.question + 0.11 * s.smile),
     browRight: (s) =>
-      clamp(0.67 * s.lift - 0.16 * s.tilt + 0.12 * s.think + 0.52 * s.question + 0.13 * s.smile),
+      clamp(0.67 * s.lift - 0.29 * s.tilt + 0.12 * s.think + 0.52 * s.question + 0.13 * s.smile),
     browKnit: (s) =>
       clamp(0.26 * s.think * (1 - s.question) * (1 - s.lift) + 0.08 * s.look + (s.motion?.knit ?? 0)),
   }
@@ -578,10 +579,10 @@ export async function portrait() {
       const travel = (s) => {
         const closure = s.lids[i]
         const squint = top ? 0.05 * s.smile + 0.14 * max(0, s.gazeY) : 0.18 * s.cheek
-        return (
-          closure +
-          (1 - closure) * clamp(squint + (s.motion?.squint ?? 0) * (top ? 0.38 : 0.62) * (i ? 0.94 : 1.06))
-        )
+        const focus = s.motion ? 0.105 - 0.105 * (s.motion.widen ?? 0) : 0
+        const rest = focus * (top ? 1 : 0.4) + squint +
+          (s.motion?.squint ?? 0) * (top ? 0.38 : 0.62) * (i ? 0.94 : 1.06)
+        return closure + (1 - closure) * clamp(rest)
       }
       const lidPoint = (u, v, o) => {
         const x = mix(left, right, u)
@@ -1366,8 +1367,8 @@ export async function portrait() {
       )
       const shirt = ease((y - 715) / 138)
       const shoulder = shirt * gauss(y - 910, 164)
-      p.y += shoulder * (5.4 * (o.inhale || 0) + 5 * sn * (o.shoulderShift || 0))
-      p.z += shirt * (o.inhale || 0) * 8 * Math.max(0, cs)
+      p.y += shoulder * (7.2 * (o.inhale || 0) + 15 * sn * (o.shoulderShift || 0))
+      p.z += shirt * (o.inhale || 0) * 11 * Math.max(0, cs) + 16 * shoulder * sn * (o.shoulderShift || 0)
       p.x += shirt * sn * 2.5 * (o.inhale || 0)
       const shade =
         1 -
@@ -1386,7 +1387,7 @@ export async function portrait() {
       neckTilt: (s) => s.roll / 0.07,
       ...neckMuscles,
       inhale: (s) => s.motion?.breath ?? 0,
-      shoulderShift: (s) => s.motion?.shift ?? 0,
+      shoulderShift: (s) => s.motion?.shoulder ?? s.motion?.shift ?? 0,
     },
     neckSkin,
   )
@@ -1463,8 +1464,11 @@ export async function portrait() {
   for (let j = 0; j <= rows; j++)
     for (let i = 0; i <= cols; i++)
       torso.geometry.attributes.uv.setXY(j * (cols + 1) + i, i / cols, 1 - j / rows)
+  let hands
   function update(s, t, turn = 0, capture = false) {
     const motion = s.motion
+    if (s.hands && !hands) hands = handRig(body)
+    hands?.(s.hands ? s : {}, t)
     const glance = motion ? 0 : gauss((t % 16.4) - 4.45, 0.36) - 0.7 * gauss((t % 16.4) - 11.25, 0.27)
     const state = {
       ...s,
@@ -1483,12 +1487,12 @@ export async function portrait() {
       gazeY: (s.tracking?.gazeY ?? 0) + (motion?.gy ?? 0) - 0.84 * s.think + 0.12 * s.nod + 0.26 * glance,
     }
     body.position.set(
-      0.051 * (motion?.shift ?? 0),
-      0.008 * (motion?.breath ?? 0),
-      0.08 * (motion?.lean ?? 0),
+      0.104 * (motion?.shift ?? 0),
+      0.014 * (motion?.breath ?? 0),
+      0.115 * (motion?.lean ?? 0),
     )
-    body.rotation.x = motion ? -0.025 * motion.lean : 0
-    body.rotation.z = motion ? -0.011 * motion.shift : 0
+    body.rotation.x = motion ? -0.045 * motion.lean - (s.posture === 'seated' ? 0.052 : 0) : 0
+    body.rotation.z = motion ? -0.025 * motion.shift : 0
     if (motion) {
       body.rotation.y = turn * 0.31 + motion.yaw * 0.27
       pivot.rotation.set(

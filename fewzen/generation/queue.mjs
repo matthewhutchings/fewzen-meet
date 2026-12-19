@@ -1,3 +1,5 @@
+import { voicePool } from './voice-pool.mjs'
+import { monitor, canOverlap } from './load.mjs'
 import { renderPool } from './render-pool.mjs'
 import { validateHook, deliver } from './events.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,8 +11,11 @@ import { resolveJob, check } from './options.mjs'
 
 const rank = { high: 0, normal: 1, low: 2 }
 const order = (a, b) => rank[a.job.priority] - rank[b.job.priority] || a.order - b.order
-export function queue(root) {
+export function queue(root, { startWorker = fork, load = monitor() } = {}) {
   const pool = renderPool()
+  const voice = voicePool()
+  const active = new Map()
+  const completed = new Map()
   const db = new DatabaseSync(join(root, 'queue.db'))
   db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -26,8 +31,7 @@ export function queue(root) {
   const save = (j) => put.run(j.id, JSON.stringify(j))
   let paused = db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'yes'
   let onClose = () => {}
-  let active,
-    stopping = false,
+  let stopping = false,
     notifying = false
   const dir = (id) => join(root, 'jobs', id)
   function get(id) {
@@ -54,6 +58,12 @@ export function queue(root) {
     )
     return {
       id,
+      engine: script.engine,
+      speech: j.job.speech ?? { generator: 'classic' },
+      quality: j.job.quality,
+      camera: j.job.camera,
+      timings: j.timings,
+      reuse: j.reuse,
       webhookStatus: j.delivery?.status,
       title: j.title ?? script.title,
       status,
@@ -96,6 +106,8 @@ export function queue(root) {
         const { portrait, engine, mouth, title, source, ...audio } = job.script
         const original = parent.job.script
         if (
+          JSON.stringify(job.speech) === JSON.stringify(parent.job.speech ?? { generator: 'classic' }) &&
+          job.mastering === (parent.job.mastering ?? 'standard') &&
           Object.entries(audio).every(
             ([key, value]) => JSON.stringify(original[key]) === JSON.stringify(value),
           )
@@ -106,6 +118,8 @@ export function queue(root) {
             portrait === original.portrait &&
             engine === original.engine &&
             mouth === original.mouth &&
+            (job.encoder ?? 'software') === (parent.job.encoder ?? 'software') &&
+            (parent.job.camera === 'both' || job.camera === parent.job.camera) &&
             (engine !== '3d' ||
               (job.quality === parent.job.quality &&
                 job.camera === parent.job.camera &&
@@ -179,19 +193,38 @@ export function queue(root) {
       if (!stopping) save(j)
     }
   }
+  // Only exact repeats from this process can reuse the whole render.
+  // Drafts, titles and changes to any visual or audio option invalidate this key.
+  function cacheKey(job) {
+    if (job.brief || job.mode === 'script') return null
+    const { at, priority, reference, review, captions, audio, reuseAudio, reuseVideo, ...recipe } = job
+    return createHash('sha256').update(JSON.stringify(recipe)).digest('hex')
+  }
   function tick() {
-    if (stopping || paused || active) return
+    if (stopping || paused || active.size >= 2) return
+    const first = active.keys().next().value
+    if (first && (first.status !== 'running' || !canOverlap(first.stage, load.data))) return
     const j = waiting()[0]
     if (!j) return
     const folder = dir(j.id)
+    const key = cacheKey(j.job)
+    if (first && key && key === cacheKey(first.job)) return
+    const cached = key && completed.get(key)
+    const recipe = { ...j.job }
+    if (cached) {
+      recipe.reuseAudio = cached
+      if (recipe.mode === 'video') recipe.reuseVideo = cached
+    }
     let fd
     try {
       mkdirSync(folder, { recursive: true })
-      writeFileSync(join(folder, 'job.json'), JSON.stringify(j.job))
+      writeFileSync(join(folder, 'job.json'), JSON.stringify(recipe))
       fd = openSync(join(folder, 'worker.log'), 'a')
       Object.assign(j, {
         status: 'running',
         stage: 'Starting',
+        timings: {},
+        reuse: undefined,
         started: Date.now(),
         attempts: j.attempts + 1,
         progress: 1,
@@ -200,16 +233,23 @@ export function queue(root) {
       })
       save(j)
       const { PATH, HOME, TMPDIR, LANG, USER } = process.env
-      const child = fork(new URL('./worker.mjs', import.meta.url), [folder], {
+      const child = startWorker(new URL('./worker.mjs', import.meta.url), [folder], {
         stdio: ['ignore', fd, fd, 'ipc'],
         detached: true,
         execArgv: [],
-        env: { PATH, HOME, TMPDIR, LANG, USER },
+        env: { PATH, HOME, TMPDIR, LANG, USER, FEWZEN_POOL: '1' },
       })
-      active = child
+      const slot = { child }
+      active.set(j, slot)
       const control = new AbortController()
-      const report = ({ stage, progress, etaSeconds, renderFps }) => {
-        if (active !== child || j.status !== 'running' || stopping) return
+      const report = ({ stage, progress, etaSeconds, renderFps, timing, reused }) => {
+        if (active.get(j) !== slot || j.status !== 'running' || stopping) return
+        if (timing) {
+          Object.assign(j.timings, timing)
+          if (reused) j.reuse = reused
+          save(j)
+          return
+        }
         Object.assign(j, {
           stage,
           progress,
@@ -219,11 +259,23 @@ export function queue(root) {
         save(j)
       }
       child.on('message', (message) => {
-        if (!message.render3d) return report(message)
+        if (!message.render3d && !message.voice && !message.videoSlot) return report(message)
+        if (stopping || j.status !== 'running') return
         const reply = (error) => {
           if (child.connected) child.send({ error }, () => {})
         }
-        pool.run(folder, j.job, report, control.signal).then(
+        if (message.videoSlot) {
+          if (active.keys().next().value === j) reply()
+          else {
+            slot.release = reply
+            report({ stage: 'Waiting for renderer', progress: 19 })
+          }
+          return
+        }
+        const task = message.voice
+          ? voice.run(folder, report, control.signal)
+          : pool.run(folder, j.job, report, control.signal)
+        task.then(
           () => reply(),
           (e) => reply(e.stack),
         )
@@ -231,7 +283,12 @@ export function queue(root) {
       child.on('error', (e) => console.error(e.message))
       child.on('close', (code) => {
         control.abort()
-        active = null
+        active.delete(j)
+        const next = active.values().next().value
+        if (!stopping && next?.release) {
+          next.release()
+          delete next.release
+        }
         for (const ext of ['part', 'bgr', 'npy']) {
           const { portrait, engine } = j.job.script
           try {
@@ -252,6 +309,7 @@ export function queue(root) {
             j.result = JSON.parse(readFileSync(join(folder, 'result.json')))
             j.title = JSON.parse(readFileSync(join(folder, 'script.json'))).title
             j.status = 'completed'
+            if (key) completed.set(key, j.id)
             j.progress = 100
           } catch {
             j.status = 'failed'
@@ -262,6 +320,7 @@ export function queue(root) {
         if (j.status !== 'queued') notify(j)
         save(j)
         if (stopping) {
+          if (active.size) return
           db.close()
           onClose()
         } else tick()
@@ -280,7 +339,7 @@ export function queue(root) {
       check(['running', 'queued', 'paused'].includes(j.status), 'Cannot cancel this job', 409)
       if (j.status === 'running') {
         j.status = 'cancelling'
-        kill(active, 'SIGTERM')
+        kill(active.get(j).child, 'SIGTERM')
       } else {
         j.status = 'cancelled'
         j.finished = Date.now()
@@ -325,7 +384,9 @@ export function queue(root) {
       const list = waiting()
       return {
         paused,
-        running: !!active,
+        running: active.size > 0,
+        workers: active.size,
+        resources: { ...load.data, voiceResident: voice.loaded() },
         waiting: list.length,
         jobs: [...jobs.values()].reverse().map((j) => view(j, list)),
       }
@@ -340,7 +401,9 @@ export function queue(root) {
       stopping = true
       void pool.close()
       clearInterval(timer)
-      if (active) kill(active, 'SIGTERM')
+      load.close()
+      voice.close()
+      if (active.size) for (const { child } of active.values()) kill(child, 'SIGTERM')
       else {
         db.close()
         onClose()

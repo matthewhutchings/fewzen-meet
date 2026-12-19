@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from voices import Kokoro, rate, voices
 from matthew import LANGUAGES
+import delivery
 
 EMOTIONS = ("neutral", "curiosity", "concern", "confidence", "amusement")
 CUES = ("promise", "question", "explain", "example", "assure", "invite")
@@ -88,18 +89,30 @@ def narrate(script, engine, cache=None, sink=None):
             print(f"Matthew · line {i + 1}/{len(script['lines'])}", flush=True)
             if "seed" in item:
                 options["seed"] = item["seed"]
-        key = json.dumps([vars(engine).get("clock_version"), i, spoken, script["voice"], script.get("language"), item["pace"], options])
+        speech = script.get("speech") or {}
+        vox = speech.get("generator") == "voxcpm2"
+        selection = None
+        if vox:
+            options.setdefault("seed", (418 + i * 7919) % 2**32)
+            options["instruction"] = delivery.direction(
+                speech["delivery"], dict(item, emotion=emotion), speech["emotion"]
+            )
+        key = json.dumps([speech, vars(engine).get("digest"), vars(engine).get("clock_version"), i, spoken, script["voice"], script.get("language"), item["pace"], options])
         direct = False
         part = cache / (hashlib.sha256(key.encode()).hexdigest() + ".npz") if cache else None
         if part and part.exists():
             try:
                 with np.load(part, allow_pickle=False) as data:
+                    if vox:
+                        selection = json.loads(str(data["selection"]))
                     direct = bool(data["direct"])
                     wav, phones = data["wav"], json.loads(str(data["phones"]))
             except (BadZipFile, ValueError, KeyError, EOFError):
                 part.unlink()
         if not part or not part.exists():
             wav, phones = engine.speak(spoken, script["voice"], item["pace"], **options)
+            if vox:
+                selection = engine.selection
             direct = getattr(engine, "direct_timing", False) is True
         wav = np.array(wav, dtype="f", copy=True)
         if (
@@ -110,7 +123,7 @@ def narrate(script, engine, cache=None, sink=None):
             raise ValueError(f"Bad synthesis on line {i + 1}")
         if part and not part.exists():
             tmp = part.with_suffix(".tmp.npz")
-            np.savez(tmp, wav=wav, phones=json.dumps(phones), direct=direct)
+            np.savez(tmp, wav=wav, phones=json.dumps(phones), direct=direct, selection=json.dumps(selection))
             tmp.replace(part)
         # Only taper the trimmed silence. Preserve the model's phone clock.
         fade = np.linspace(0, 1, 96)
@@ -119,6 +132,7 @@ def narrate(script, engine, cache=None, sink=None):
         end = pos + len(wav)
         turns.append(
             dict(
+                **({"selection": selection, "pauses": delivery.pauses(wav)} if vox else {}),
                 start=pos / rate,
                 reply=pos / rate,
                 end=end / rate,
@@ -146,13 +160,16 @@ def narrate(script, engine, cache=None, sink=None):
     return (np.concatenate(audio) if sink is None else None), turns
 
 
-def record(source, out):
+def record(source, out, engine=None):
     script = json.loads(source.read_text())
     validate(script)
-    if script["voice"] == "matthew":
+    if engine is not None:
+        if script["voice"] != "matthew":
+            raise ValueError("Unexpected queue voice")
+    elif script["voice"] == "matthew":
         from matthew import Matthew
 
-        engine = Matthew(script.get("language", "en"), direct=script.get("engine") == "3d")
+        engine = Matthew(script.get("language", "en"), direct=script.get("engine") == "3d", speech=script.get("speech"))
     else:
         engine = Kokoro()
     cache = out / ".speech" if script.get("engine") == "3d" else None
@@ -226,10 +243,23 @@ def record(source, out):
     print(f"{count} {unit} · {length / rate:.2f}s · {gain:+.1f}dB")
 
 
-def master(folder):
+def master(folder, profile="standard"):
     """Keep the quiet drive signal separate from the mastered dialogue."""
     base = ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(folder / "voice.wav")]
     effects = "aresample=96000,equalizer=f=190:t=q:w=0.9:g=0.8,equalizer=f=6200:t=q:w=1.3:g=-1,acompressor=threshold=0.07:ratio=2.15:attack=4:release=125:knee=3"
+    if profile == "studio":
+        # The drive track is already high-passed. Trim low mids, lift presence
+        # and attenuate strong sibilants before gentle level control.
+        effects = (
+            "aresample=96000,"
+            "equalizer=f=310:t=q:w=0.9:g=-1.6,"
+            "equalizer=f=3150:t=q:w=0.8:g=1.8,"
+            "adynamicequalizer=mode=cutabove:dfrequency=6600:dqfactor=1.6:"
+            "tfrequency=6600:tqfactor=1.4:threshold=0.035:ratio=2:range=4:attack=2:release=65,"
+            "acompressor=threshold=0.08:ratio=1.8:attack=12:release=115:knee=3"
+        )
+    elif profile != "standard":
+        raise ValueError("Unknown mastering profile")
     analysis = subprocess.run(
         [
             *base,
@@ -288,4 +318,4 @@ def master(folder):
 
 if __name__ == "__main__":
     record(Path(sys.argv[1]), Path(sys.argv[2]))
-    master(Path(sys.argv[2]))
+    master(Path(sys.argv[2]), json.loads(Path(sys.argv[1]).read_text()).get("mastering", "standard"))

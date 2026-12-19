@@ -227,6 +227,12 @@ test('Matthew performance options validate without changing speech or non-3D def
   assert.equal(job.performance.emotion, 'empathy')
   assert.equal(job.performance.seed, 0)
   assert.equal(job.performance.breathing, false)
+  assert.equal(job.performance.motionClip, 'none')
+  assert.equal(job.performance.hands, false)
+  assert.equal(job.performance.posture, 'standing')
+  const seated = resolveJob({ ...base, performance: { hands: true, posture: 'seated' } })
+  assert.equal(seated.performance.hands, true)
+  assert.equal(seated.performance.posture, 'seated')
   assert.deepEqual(job.script, resolveJob(base).script)
   assert.throws(() => resolveJob({ text: 'Hi', performance: {} }))
   for (const performance of [
@@ -234,6 +240,9 @@ test('Matthew performance options validate without changing speech or non-3D def
     { style: 'unknown' },
     { seed: 1.5 },
     { breathing: 'no' },
+    { hands: 'false' },
+    { posture: 'other' },
+    { motionClip: '../private' },
     { eyeContact: 2 },
     { expression: 'happy' },
     { emotion: 'unmapped' },
@@ -274,4 +283,134 @@ test('independent 3D pose controls preserve the script and validate neck rotatio
     { unknown: 1 },
   ])
     assert.throws(() => job(bad))
+})
+
+test('speed presets, camera selection and encoder scope', () => {
+  for (const [preset, quality] of Object.entries({
+    fast: 'preview',
+    production: 'standard',
+    cinematic: 'cinematic',
+  })) {
+    const j = resolveJob({ preset: 'matthew-' + preset, text: 'Example.' })
+    assert.equal(j.quality, quality)
+    assert.equal(j.script.engine, '3d')
+    assert.equal(j.camera, 'edited')
+    assert.equal(j.review, false)
+  }
+  const legacy = resolveJob({ text: 'Example.', output: { camera: 'fixed', encoder: 'hardware' } })
+  assert.equal(legacy.encoder, 'hardware')
+  assert.equal(legacy.review, false)
+  assert.throws(() => resolveJob({ text: 'Example.', output: { encoder: 'auto' } }))
+  assert.throws(() => resolveJob({ text: 'Example.', engine: '3d', output: { encoder: 'hardware' } }))
+})
+
+test('prefetch requires headroom and never competes with the Detail face pass', async () => {
+  const { canOverlap } = await import('./load.mjs')
+  const low = { freeGB: 9, cpu: 30, gpu: 50 }
+  for (const stage of ['Editing', 'Animating 3D', 'Fixed 3D', 'Packing files']) {
+    assert.ok(canOverlap(stage, low))
+    for (const delta of [{ gpu: null }, { cpu: null }, { cpu: 82 }, { gpu: 82 }, { freeGB: 3 }])
+      assert.equal(canOverlap(stage, { ...low, ...delta }), false)
+  }
+  for (const stage of ['Animating', 'Narrating', 'Starting', 'Waiting for renderer'])
+    assert.equal(canOverlap(stage, low), false)
+})
+
+test('prefetch holds video until the preceding worker closes and dispatch honours pause', async (t) => {
+  const { queue } = await import('./queue.mjs')
+  const { EventEmitter } = await import('node:events')
+  const { writeFileSync } = await import('node:fs')
+  const root = await mkdtemp(join(tmpdir(), 'queue-slots-'))
+  const workers = []
+  const load = { data: { freeGB: 10, cpu: 25, gpu: 20 }, close() {} }
+  const q = queue(root, {
+    load,
+    startWorker(_, [folder]) {
+      writeFileSync(join(folder, 'result.json'), '{"files":{}}')
+      writeFileSync(join(folder, 'script.json'), '{"title":"test"}')
+      const child = Object.assign(new EventEmitter(), {
+        connected: true,
+        send() {
+          this.released = true
+        },
+      })
+      workers.push(child)
+      return child
+    },
+  })
+  t.after(async () => {
+    q.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const waitFor = async (count) => {
+    for (let i = 0; i < 40 && workers.length < count; i++) await delay(50)
+    assert.equal(workers.length, count)
+  }
+  const [a, b, c] = q.submit([{ text: 'One.' }, { text: 'Two.' }, { text: 'One.' }])
+  await waitFor(1)
+  workers[0].emit('message', { stage: 'Editing', progress: 84 })
+  await waitFor(2)
+  workers[1].emit('message', { videoSlot: true })
+  assert.equal(b.stage, 'Waiting for renderer')
+  assert.ok(!workers[1].released)
+  q.pause(true)
+  workers[0].emit('close', 0)
+  assert.equal(a.status, 'completed')
+  assert.ok(workers[1].released)
+  workers[1].emit('close', 0)
+  assert.equal(q.list().workers, 0)
+  assert.equal(c.status, 'queued')
+  q.pause(false)
+  await waitFor(3)
+  const repeated = JSON.parse(await readFile(join(q.dir(c.id), 'job.json')))
+  assert.equal(repeated.reuseAudio, a.id)
+  assert.equal(repeated.reuseVideo, a.id)
+  workers[2].emit('close', 0)
+})
+
+test('audio mastering is opt-in and validated for speech and video', () => {
+  const input = { text: 'Hello.' }
+  assert.equal(resolveJob(input).mastering, 'standard')
+  for (const mode of ['audio', 'video']) {
+    const job = resolveJob({ ...input, mode, voice: { mastering: 'studio' } })
+    assert.equal(job.mastering, 'studio')
+    assert.equal(job.script.voice, 'matthew')
+  }
+  assert.throws(() => resolveJob({ ...input, voice: { mastering: 'unknown' } }))
+})
+
+test('English delivery options validate independently of rendering and language', () => {
+  const job = (voice, extra = {}) => resolveJob({ text: 'Hello.', voice, ...extra })
+  const generator = 'voxcpm2'
+  for (const delivery of ['conversational', 'presenter', 'storytelling']) {
+    const voice = { generator, delivery, takes: 3 }
+    assert.deepEqual(job(voice, { mode: 'audio' }).speech, { ...voice, greetingCheck: 1, emotion: 'automatic' })
+    assert.equal(job(voice, { engine: '3d', performance: { emotion: 'concern' } }).speech.emotion, 'concern')
+  }
+  assert.equal(job({ generator }).speech.takes, 1)
+  assert.equal(job({ generator }).speech.delivery, 'conversational')
+  assert.equal(job({ language: 'es' }).speech.generator, 'classic')
+  assert.equal(job({ generator: 'omnivoice' }).speech.generator, 'omnivoice')
+  for (const invalid of [{ language: 'es' }, { takes: 0 }, { takes: 4 }, { takes: '2' }, { delivery: 'invalid' }, { generator: 'classic', takes: 3 }])
+    assert.throws(() => job({ generator, ...invalid }))
+})
+
+test('regenerating a pre-check greeting cannot reuse unchecked audio or video', async (t) => {
+  const { queue } = await import('./queue.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'greeting-check-'))
+  const q = queue(root)
+  t.after(async () => {
+    q.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  q.pause(true)
+  const input = { text: 'Hi there.', voice: { generator: 'voxcpm2' } }
+  const [parent] = q.submit([input])
+  parent.status = 'completed'
+  parent.result = { files: { timing: 'timing.json' } }
+  assert.equal(q.submit([input], undefined, parent)[0].job.reuseAudio, parent.id)
+  delete parent.job.speech.greetingCheck
+  const [fresh] = q.submit([input], undefined, parent)
+  assert.equal(fresh.job.reuseAudio, undefined)
+  assert.equal(fresh.job.reuseVideo, undefined)
 })

@@ -231,6 +231,30 @@ class FilmTests(unittest.TestCase):
         poses[5, 19, 1] = 0
         np.testing.assert_array_equal(contact_pass(source, poses, [("m", 0.52)]), poses)
 
+    def test_only_requested_camera_is_composed(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from film import export
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "timing.json").write_text("[]")
+            for camera, expected in [
+                ("fixed", ["presenter.mp4"]),
+                ("edited", ["film.mp4"]),
+                ("both", ["presenter.mp4", "film.mp4"]),
+            ]:
+                with (
+                    patch("film.Edit") as edited,
+                    patch("film.Bust") as fixed,
+                    patch("film.write_video") as writer,
+                ):
+                    export(folder, "business", None, [], camera=camera, encoder="hardware")
+                    self.assertEqual([c.args[0].name for c in writer.call_args_list], expected)
+                    self.assertEqual(fixed.called, camera != "edited")
+                    self.assertEqual(edited.called, camera != "fixed")
+                    self.assertTrue(all(c.kwargs["encoder"] == "hardware" for c in writer.call_args_list))
+
     def test_camera_cuts_only_between_beats(self):
         cues = ["question", "explain", "assure", "example"]
         beats = [

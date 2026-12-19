@@ -54,54 +54,161 @@ export const defaults = {
   eyeContact: 0.84,
   blink: 'adaptive',
   breathing: true,
+  hands: false,
+  posture: 'standing',
+  motionClip: 'none',
   seed: 42,
 }
 function mood(row, p) {
   if (p.emotion !== 'automatic') return p.emotion
   if (row.emotion && row.emotion !== 'neutral') return row.emotion
+  if (
+    /\b(?:glad|delighted|thrilled|wonderful|congratulations|happy|grateful|love)\b/i.test(row.line) &&
+    !/[?？]/.test(row.line) &&
+    !/\b(?:not|never|isn't|aren't)\b/i.test(row.line)
+  )
+    return 'friendly'
   if (row.expression === 'thinking') return 'thoughtfulness'
-  if (row.cue === 'question' || /[?？]$/.test(row.line)) return 'curiosity'
+  if (row.cue === 'question' || /[?？][’”"')]*$/.test(row.line)) return 'curiosity'
   if (row.cue === 'assure') return 'reassurance'
   if (row.cue === 'invite') return 'friendly'
   if (row.cue === 'promise') return 'confidence'
-  if (/[!！]$/.test(row.line)) return 'enthusiasm'
+  if (/[!！][’”"')]*$/.test(row.line)) return 'enthusiasm'
   return (
-    { friendly: 'friendly', serious: 'seriousness', sales: 'confidence', energetic: 'enthusiasm' }[
-      p.style
-    ] ?? 'neutral'
+    { friendly: 'friendly', serious: 'seriousness', sales: 'confidence', energetic: 'enthusiasm' }[p.style] ??
+    'neutral'
   )
 }
-export function planPerformance(rows, duration, options = {}) {
+// Group speech into thoughts without splitting the recorded take. Prefer actual
+// pauses to text-length estimates and leave abbreviations and decimals intact.
+export function phrases(row) {
+  const text = row.line ?? ''
+  const stops = [...text.matchAll(/[.!?…。！？]+[’”"')]*(?:\s+|(?=[^\x00-\x7f]))/gu)].filter(
+    (m) => !/(?:\b(?:Mr|Ms|Dr|Mrs|Prof|St)|\b[A-Z])\.$/i.test(text.slice(0, m.index + 1)),
+  )
+  const duration = row.end - row.reply
+  if (!stops.length || duration < 1.1) return [row]
+  const gaps = [...(row.pauses ?? [])]
+  if (!gaps.length) {
+    let prev = 0
+    for (const [phone, end] of row.phones ?? []) {
+      if (!phone.trim() && end - prev > 0.14 && prev > 0.1 && end < duration - 0.1)
+        gaps.push((end + prev) / 2)
+      prev = end
+    }
+  }
+  const cuts = [],
+    out = []
+  let last = 0
+  for (const m of stops) {
+    const index = m.index + m[0].length
+    if (index >= text.length) continue
+    const units = (s) => s.match(/[\p{L}\p{N}]+(?:[’'][\p{L}]+)*/gu)?.length ?? 0
+    const estimate =
+      duration *
+      ((0.48 * index) / text.length + (0.52 * units(text.slice(0, index))) / Math.max(1, units(text)))
+    const available = gaps.filter((g) => g > last + 0.42 && g < duration - 0.42)
+    const nearest = available.sort((a, b) => Math.abs(a - estimate) - Math.abs(b - estimate))[0]
+    // Equal counts need not imply correspondence: a pause can occur midway
+    // through a sentence while two consecutive questions run together.
+    const at = Math.abs(nearest - estimate) < Math.min(0.88, duration * 0.18) ? nearest : estimate
+    if (at - last < 0.46 || duration - at < 0.46) continue
+    cuts.push({ at, index })
+    last = at
+  }
+  if (!cuts.length) return [row]
+  let start = 0,
+    first = 0
+  for (const { at, index } of [...cuts, { at: duration, index: text.length }]) {
+    const line = text.slice(first, index).trim()
+    const emphasis = line.search(
+      /\b(?:glad|delighted|thrilled|wonderful|congratulations|happy|grateful|love)\b/i,
+    )
+    const warmAt = emphasis < 0 ? 0 : ((at - start) * emphasis) / line.length
+    out.push({
+      ...row,
+      line,
+      warmAt,
+      reply: row.reply + start,
+      end: row.reply + at,
+      cue: row.cue === 'question' && !/[?？]/.test(line) ? 'explain' : row.cue,
+    })
+    first = index
+    start = at
+  }
+  return out
+}
+export function planPerformance(rows, duration, options = {}, track = null) {
   const p = { ...defaults, ...options },
-    rand = random(p.seed)
+    rand = random(p.seed),
+    bodyRand = random(p.seed ^ 0x579f)
   const events = []
   const add = (kind, start, end, values = {}) => events.push({ kind, start, end, ...values })
+  if (track && p.gestures !== 'off') {
+    // Fade to procedural performance at the ends. Never reset the clock at
+    // a render segment boundary or hold a captured pose through the tail.
+    const length = (track.frames.length - 1) / track.fps
+    for (let start = 0; start < duration; start += length + 1.5) {
+      add('capture', start, Math.min(start + length, duration), { track })
+    }
+  }
   const pauses = []
   for (const [i, row] of rows.entries()) {
+    // Internal pauses are measured from the selected take, relative to speech onset.
+    const pauseStart = pauses.length
+    for (const at of row.pauses ?? []) {
+      if (at > 0 && row.reply + at < row.end) pauses.push(row.reply + at)
+    }
     const gap = (rows[i + 1]?.reply ?? duration) - row.end
     if (gap > 0.12) pauses.push(row.end + Math.min(0.21, gap * 0.43))
-    const emotion = mood(row, p)
-    const sign = rand() < 0.5 ? -1 : 1
-    add('line', row.reply - 0.28, row.end + 0.52, {
-      emotion,
-      sign,
-      amount: 0.7 + 0.3 * rand(),
-      negative: /\b(no|never|cannot|can't|don't|won't)\b/i.test(row.line),
-    })
-    if (i && rand() > 0.38) add('shift', row.reply - 0.6, row.reply + 1.3 + rand() * 2, { sign })
-    // Long explanations get a second change of support, often at a comma.
-    if (row.end - row.reply > 5.5) {
-      const comma = row.phones?.find(
-        ([phone, at]) => /[,;:]/.test(phone) && at > 1.8 && at < row.end - row.reply - 1.5,
-      )
-      const pivot = comma ? row.reply + comma[1] : (row.end + row.reply) * 0.5
-      add('shift', pivot - 0.42, Math.min(row.end + 0.35, pivot + 2.3), { sign: -sign })
+    const thoughts = phrases(row)
+    for (const [j, part] of thoughts.entries()) {
+      const emotion = mood(part, p)
+      const sign = rand() < 0.5 ? -1 : 1
+      const span = part.end - part.reply
+      const nextQuestion = emotion === 'curiosity' && j > 0 && mood(thoughts[j - 1], p) === 'curiosity'
+      add('line', part.reply - 0.28, part.end + 0.52, {
+        emotion,
+        sign,
+        nextQuestion,
+        warmAt: part.warmAt ?? 0,
+        amount: 0.7 + 0.3 * rand(),
+        negative: /\b(no|never|cannot|can't|don't|won't)\b/i.test(part.line),
+      })
+      // One coordinated weight transfer. The eyes lead the turn, the
+      // clavicles follow it and settle after the head comes to rest.
+      if (span > 0.75 && (j || i || span > 2)) {
+        const at = part.reply + Math.min(0.35, span * 0.2)
+        add('support', at - 0.58, at + Math.min(3.1, span + 0.35), {
+          sign: nextQuestion ? -sign : sign,
+          amount: 0.65 + 0.35 * bodyRand(),
+          question: emotion === 'curiosity',
+          nextQuestion,
+        })
+      }
+      if (span > 4.4) {
+        const middle = (part.reply + part.end) / 2
+        const pivot =
+          pauses
+            .slice(pauseStart)
+            .findLast((x) => x > part.reply + 1.4 && x < part.end - 1.5 && Math.abs(x - middle) < 1) ?? middle
+        add('shift', pivot - 0.52, Math.min(part.end + 0.35, pivot + 2.3), { sign: -sign })
+      }
     }
   }
   // Prefer nearby breath groups, without forcing a blink at every pause.
   function nearest(t, tolerance) {
-    const near = pauses.find((v) => Math.abs(t - v) < tolerance)
-    return near ?? t
+    let low = 0,
+      high = pauses.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (pauses[mid] < t) low = mid + 1
+      else high = mid
+    }
+    const left = pauses[low - 1] ?? -Infinity,
+      right = pauses[low] ?? Infinity
+    const near = t - left < right - t ? left : right
+    return Math.abs(t - near) < tolerance ? near : t
   }
   if (p.blink !== 'off') {
     let lastDouble = -15
@@ -168,8 +275,7 @@ export function pitchHz(x, center) {
     r[d] = b > 0.009 ? a / Math.sqrt(b * c + 1e-12) : 0
     best = Math.max(best, r[d])
   }
-  for (let d = 17; d < 86; d++)
-    if (r[d] > 0.92 * best && r[d] >= r[d - 1] && r[d] > r[d + 1]) return 6000 / d
+  for (let d = 17; d < 86; d++) if (r[d] > 0.92 * best && r[d] >= r[d - 1] && r[d] > r[d + 1]) return 6000 / d
   return 0
 }
 export function inflections(pcm, features, offset) {
@@ -216,12 +322,27 @@ export function perform(s, t, plan, accents) {
     tension = 0,
     squint = 0,
     flare = 0,
-    cheek = 0
+    cheek = 0,
+    shoulder = 0,
+    widen = 0,
+    gesture = 0
   for (const e of events) {
     if (t < e.start || t > e.end) continue
     const d = t - e.start,
       len = e.end - e.start
-    if (e.kind === 'blink') {
+    if (e.kind === 'capture') {
+      const index = d * e.track.fps
+      const i = Math.min(Math.floor(index), e.track.frames.length - 2)
+      const a = e.track.frames[i],
+        b = e.track.frames[i + 1]
+      const mix = hold(d, 0.5, len)
+      const at = (k) => (a[k] + (b[k] - a[k]) * (index - i)) * mix
+      nod += at(0) * 0.76
+      yaw += at(1) * 0.65
+      tilt += at(2) * 0.7
+      accent += 0.74 * at(3)
+      asym += 0.74 * at(4)
+    } else if (e.kind === 'blink') {
       for (let i = 0; i < 2; i++) {
         const v = t - e.at + (i ? e.lead : -e.lead)
         lids[i] = Math.max(lids[i], ease(1 + v / e.down) * ease(1 - (v - e.dwell) / e.up))
@@ -230,6 +351,22 @@ export function perform(s, t, plan, accents) {
       breath = e.amount * pulse(d - 0.24 * len, 0.24 * len, 0.76 * len)
     } else if (e.kind === 'shift') {
       shift += e.sign * hold(d, 0.76, len)
+    } else if (e.kind === 'support') {
+      const span = Math.min(0.7, len * 0.36)
+      const support = e.sign * e.amount
+      const settle = hold(d - 0.12, span, len - 0.12)
+      const arrive = pulse(d - 0.62, 0.48, 0.68)
+      const focus = pulse(d - 0.29, 0.11, 0.36)
+      gx += 0.92 * support * focus * Math.sqrt(1 - p.eyeContact)
+      gy += (e.question ? -0.25 : 0.42) * focus * (1 - p.eyeContact)
+      shift += 0.72 * support * settle
+      yaw += support * (0.066 * arrive + 0.035 * settle)
+      tilt += support * 0.045 * settle
+      shoulder += support * hold(d - 0.26, span, len - 0.26)
+      gesture += (e.nextQuestion ? 0 : support) * pulse(d - 1.08, 0.99, Math.min(1.56, len - 1.08))
+      lean += (e.question ? 0.72 : 0.29) * e.amount * settle
+      nod += (e.question && !e.nextQuestion ? -0.073 : 0.066) * arrive * e.amount
+      widen += (e.question ? 0.76 : 0.22) * arrive
     } else if (e.kind === 'fix') {
       gx += 0.115 * e.sign * hold(d, 0.065, len)
     } else if (e.kind === 'glance') {
@@ -246,7 +383,13 @@ export function perform(s, t, plan, accents) {
       tilt += 0.015 * e.sign * a
       switch (e.emotion) {
         case 'curiosity':
-          inner += 0.29 * a
+          inner += 0.25 * a + 0.4 * entry
+          accent += (e.nextQuestion ? 0.39 : 0.72) * entry + 0.18 * finish
+          widen += 0.5 * entry
+          if (e.nextQuestion) {
+            nod += 0.083 * entry
+            knit += 0.19 * a
+          }
           asym += e.sign * (0.49 * entry + 0.31 * finish)
           tilt += e.sign * (0.076 * entry + 0.055 * finish)
           nod -= 0.054 * finish
@@ -265,7 +408,9 @@ export function perform(s, t, plan, accents) {
         case 'reassurance':
         case 'amusement':
         case 'enthusiasm': {
-          const warmth = { friendly: 0.45, reassurance: 0.34, amusement: 0.78, enthusiasm: 0.58 }[e.emotion]
+          const warmth =
+            (e.warmAt > 0 ? 0.26 + 0.84 * ease((d - e.warmAt + 0.47) / 0.68) : 1) *
+            { friendly: 0.45, reassurance: 0.34, amusement: 0.78, enthusiasm: 0.58 }[e.emotion]
           smile += warmth * (0.46 * a + 0.54 * entry + 0.44 * finish)
           cheek += warmth * (0.53 * a + 0.32 * entry + 0.45 * finish)
           squint += warmth * 0.28 * a
@@ -304,12 +449,13 @@ export function perform(s, t, plan, accents) {
     const dt = t - beat.at
     if (dt < -0.33 || dt > 0.65) continue
     const w = beat.weight
+    widen += 0.34 * w * pulse(dt + 0.085, 0.18, 0.39)
     accent += w * pulse(dt + 0.05, 0.22, 0.34)
     asym += beat.rise * 0.42 * pulse(dt, 0.23, 0.39)
     nod +=
       w *
-      (0.099 * pulse(dt - 0.095, 0.21, 0.35) -
-        0.029 * pulse(dt + 0.14, 0.18, 0.19) -
+      (0.165 * pulse(dt - 0.095, 0.21, 0.35) -
+        0.043 * pulse(dt + 0.14, 0.18, 0.19) -
         0.018 * pulse(dt - 0.4, 0.15, 0.24))
     lean += w * 0.31 * pulse(dt - 0.07, 0.32, 0.56)
   }
@@ -319,21 +465,30 @@ export function perform(s, t, plan, accents) {
     ...s,
     smile: Math.max(s.smile, warmth * lipRoom),
     cheek: Math.max(s.cheek ?? 0, clamp(cheek * intensity)),
-    brows: { ...s.brows, lift: clamp(accent * intensity * 0.87), tilt: asym * intensity },
+    brows: {
+      ...s.brows,
+      lift: clamp(intensity * (0.11 + accent + 0.43 * (s.brows?.lift ?? 0))),
+      tilt: Math.tanh(asym * intensity * 1.45),
+    },
     think: s.think * head,
     look: s.look * head,
     nod: 0,
     pose: p.pose,
+    hands: p.hands,
+    posture: p.posture,
     motion: {
       lids,
       breath,
       gx,
       gy,
-      shift: head * Math.tanh(shift),
-      lean: head * lean,
-      yaw: head * (yaw + 0.093 * Math.tanh(shift)),
-      tilt: head * tilt,
-      nod: head * nod,
+      shift: head * Math.tanh(shift) * (p.posture === 'seated' ? 0.52 : 1),
+      shoulder: head * Math.tanh(shoulder + shift * 0.32),
+      gesture: head * Math.tanh(gesture),
+      widen: clamp(widen * intensity),
+      lean: head * (p.posture === 'seated' ? 0.28 + 1.65 * Math.tanh(lean) : 1.45 * Math.tanh(lean)),
+      yaw: head * 0.24 * Math.tanh((yaw + 0.114 * Math.tanh(shift)) / 0.24),
+      tilt: head * 0.16 * Math.tanh(tilt / 0.16),
+      nod: head * 0.23 * Math.tanh(nod / 0.23),
       inner: clamp(inner * intensity),
       knit: clamp(knit * intensity),
       squint: clamp(squint * intensity),

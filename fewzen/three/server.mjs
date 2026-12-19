@@ -24,6 +24,7 @@ export async function start(port = 8792, frames = null) {
     'lab.mjs',
     'portrait.mjs',
     'oral.mjs',
+    'hands.mjs',
     'skin.mjs',
     'muscles.mjs',
     'hair.mjs',

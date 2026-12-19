@@ -712,3 +712,51 @@ test('live articulation suppresses isolated seals and gives sustained TH clearan
     0,
   )
 })
+
+test('measured speech pauses attract nearby blinks without overriding controls', () => {
+  const row = { reply: 0, end: 10, line: 'One thought. Another thought.' }
+  const first = (plan) => plan.events.find((e) => e.kind === 'blink')?.at
+  const pause = first(planPerformance([row], 10)) + 0.25
+  const rows = [{ ...row, pauses: [pause] }]
+  assert.equal(first(planPerformance(rows, 10)), pause)
+  assert.equal(first(planPerformance(rows, 10, { blink: 'off' })), undefined)
+})
+
+test('phrases match measured pauses and preserve mood overrides', async () => {
+  const { phrases } = await import('./performance.mjs')
+  const row = { line: 'Dr. Lee is glad. “What happened?” Why now?', reply: 2, end: 8, pauses: [2.5, 4.7] }
+  const parts = phrases(row)
+  assert.deepEqual(parts.map(x => x.reply), [2, 4.5, 6.7])
+  assert.equal(parts.at(-1).end, 8)
+  const lines = opts => planPerformance([row], 9, opts).events.filter(x => x.kind === 'line')
+  assert.deepEqual(lines().map(x => x.emotion), ['friendly', 'curiosity', 'curiosity'])
+  assert.ok(lines()[2].nextQuestion)
+  assert.ok(lines({ emotion: 'empathy' }).every(x => x.emotion === 'empathy'))
+})
+
+test('local motion preserves speech and is continuous across render windows', () => {
+  const track = { fps: 30, frames: Array.from({ length: 180 }, () => [0, 0.1, 0, 0.2, 0]) }
+  const plan = planPerformance([], 40, {}, track)
+  const s = timeline([])(0)
+  const frame = p => perform(s, 30.6, p, [])
+  assert.deepEqual(frame(plan), frame(windowPlan(plan, 30, 40)))
+  assert.deepEqual(frame(plan).shape, s.shape)
+  assert.ok(frame(plan).motion.yaw > frame(planPerformance([], 40)).motion.yaw)
+  assert.deepEqual(planPerformance([], 40, { gestures: 'off' }, track), planPerformance([], 40, { gestures: 'off' }))
+})
+
+test('experimental hands animate both sides and reset for the next shot', async () => {
+  const { Group } = await import('three')
+  const { handRig } = await import('./hands.mjs')
+  const body = new Group()
+  const apply = handRig(body)
+  assert.equal(body.children.length, 2)
+  for (const gesture of [-1, 0, 1]) {
+    apply({ hands: true, motion: { gesture } }, 2)
+    body.updateMatrixWorld()
+    body.traverse(obj => assert.ok(obj.matrixWorld.elements.every(Number.isFinite)))
+    assert.ok(body.children.every(obj => obj.visible))
+  }
+  apply({}, 3)
+  assert.ok(body.children.every(obj => !obj.visible))
+})

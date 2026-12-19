@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline'
 import { captionCues } from './captions.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { readdir, copyFile, readFile, writeFile, rename, stat, rm } from 'node:fs/promises'
@@ -28,22 +29,60 @@ async function reuse(id, names) {
   }
 }
 async function stage(name, task) {
+  const begin = Date.now()
   const marker = path('.' + name + '-done')
-  if (await stat(marker).catch(() => false)) return
-  await task()
-  await writeFile(marker, '')
+  const skipped = await stat(marker).catch(() => false)
+  let reuse = skipped ? 'checkpoint' : null
+  if (!skipped) {
+    reuse = await task()
+    await writeFile(marker, '')
+  }
+  process.send?.({
+    timing: { [name]: (Date.now() - begin) / 1000 },
+    reused: reuse ? name + ' ' + reuse : undefined,
+  })
 }
 async function run(bin, args) {
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'inherit'] })
-  child.stdout.on('data', (chunk) => {
-    process.stdout.write(chunk)
-    const m = String(chunk).match(/(Face|line) (\d+)\/(\d+)/)
+  let editStart,
+    view = 0
+  const views = args.includes('both') ? 2 : 1
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    console.log(line)
+    const m = line.match(/(Face|line) (\d+)\/(\d+)(?: · ([\d.]+)s)?/)
+    if (m?.[1] === 'Face' && +m[4] > 0) {
+      const fps = m[2] / m[4]
+      process.send?.({
+        stage: 'Animating',
+        progress: Math.round(20 + (60 * m[2]) / m[3]),
+        renderFps: +fps.toFixed(2),
+        etaSeconds: Math.ceil((m[3] - m[2]) / fps),
+      })
+      return
+    }
     if (m)
       update(
         m[1] === 'Face' ? 'Animating' : 'Narrating',
         Math.round(m[1] === 'Face' ? 20 + (60 * m[2]) / m[3] : 4 + (11 * m[2]) / m[3]),
       )
-    if (String(chunk).includes('Rendered ')) update('Editing', 84)
+    if (line.startsWith('Rendered ')) {
+      editStart = Date.now()
+      update('Editing', 80)
+    }
+    if (!editStart) return
+    if (line.includes(' frames in ')) view++
+    const frames = line.match(/^(\d+)\/(\d+) frames$/)
+    if (frames) {
+      const total = views * frames[2]
+      const done = view * frames[2] + Number(frames[1])
+      const fps = (done * 1000) / Math.max(1, Date.now() - editStart)
+      process.send?.({
+        stage: 'Editing',
+        progress: 80 + Math.round((12 * done) / total),
+        renderFps: +fps.toFixed(1),
+        etaSeconds: Math.ceil((total - done) / fps),
+      })
+    }
   })
   await new Promise((ok, fail) => {
     child.once('error', fail)
@@ -54,7 +93,7 @@ function stamp(t) {
   const n = Math.round(t * 1000)
   return new Date(n).toISOString().slice(11, 23)
 }
-function requestRender() {
+function requestRender(kind = 'render3d') {
   return new Promise((resolve, reject) => {
     process.channel.ref()
     process.once('message', ({ error }) => {
@@ -62,7 +101,7 @@ function requestRender() {
       if (error) reject(Error(error))
       else resolve()
     })
-    process.send({ render3d: true })
+    process.send({ [kind]: true })
   })
 }
 async function produce(job) {
@@ -73,7 +112,7 @@ async function produce(job) {
     if (job.brief) {
       const source =
         script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
-      const draft = await draftScript(source, job.brief, fetch, script.language)
+      const draft = await draftScript(source, job.brief, fetch, script.language, job.speech?.delivery)
       script = resolveJob({
         ...script,
         source: draft.source,
@@ -82,7 +121,7 @@ async function produce(job) {
         preset: job.preset,
       }).script
     }
-    await save('script.json', JSON.stringify({ ...script, performance: job.performance }, null, 2) + '\n')
+    await save('script.json', JSON.stringify({ ...script, speech: job.speech, mastering: job.mastering, performance: job.performance }, null, 2) + '\n')
     await save('script.txt', script.lines.map((r) => r.line).join('\n\n') + '\n')
   })
   const { portrait, engine, mouth } = await read('script.json')
@@ -91,7 +130,8 @@ async function produce(job) {
     update('Narrating', 4)
     await stage('audio', async () => {
       if (await reuse(job.reuseAudio, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
-        return
+        return 'cache'
+      if (process.env.FEWZEN_POOL) return requestRender('voice')
       await run(join(local, 'lab/venv/bin/python'), [
         '-u',
         'fewzen/lab/film_voice.py',
@@ -131,17 +171,16 @@ async function produce(job) {
     }
   }
   if (job.mode === 'video') {
+    if (process.env.FEWZEN_POOL) await requestRender('videoSlot')
     update('Animating', 20)
     const room = job.room ? ['--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')] : []
     const ext = job.background === 'transparent' ? '.mov' : '.mp4'
     const film = 'film' + ext,
       presenter = 'presenter' + ext
     await stage('video', async () => {
-      const videos =
-        engine !== '3d' || job.camera === 'both'
-          ? [presenter, film]
-          : [job.camera === 'fixed' ? presenter : film]
-      if (!(await reuse(job.reuseVideo, videos))) {
+      const videos = job.camera === 'both' ? [presenter, film] : [job.camera === 'fixed' ? presenter : film]
+      const reused = await reuse(job.reuseVideo, videos)
+      if (!reused) {
         if (engine === '3d') await requestRender()
         else
           await run(join(local, 'env/bin/python'), [
@@ -154,6 +193,10 @@ async function produce(job) {
             engine,
             '--mouth',
             mouth,
+            '--camera',
+            job.camera,
+            '--encoder',
+            job.encoder ?? 'software',
             ...room,
           ])
       }
@@ -174,6 +217,7 @@ async function produce(job) {
         )
           throw Error('Incomplete video')
       }
+      return reused ? 'cache' : null
     })
     if (engine === '3d') {
       for (const file of await readdir(dir))

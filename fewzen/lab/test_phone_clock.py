@@ -18,6 +18,7 @@ class ClockTest(unittest.TestCase):
 
     def test_direct_path_preserves_waveform_and_skips_guide(self):
         engine = Matthew.__new__(Matthew)
+        engine.generator = "classic"
         engine.clock_version = "ctc-en-1"
         engine.clock = Mock()
         engine.say = Mock(return_value=np.ones(24000, "f"))

@@ -1,3 +1,4 @@
+import { motionTrack } from './motion-library.mjs'
 import { alphaSegment } from './alpha.mjs'
 const channels = new WeakMap()
 import { chromium } from 'playwright-core'
@@ -172,6 +173,7 @@ export async function render(
     'performance',
     'portrait',
     'oral',
+    'hands',
     'hair',
     'muscles',
     'groom',
@@ -185,7 +187,9 @@ export async function render(
   )
   const count = Math.round(duration * 30)
   if (!count || !rows.length) throw Error('Missing audio or timing')
-  const performancePlan = planPerformance(rows, duration, performance)
+  const track = motionTrack(performance.motionClip)
+  if (track) signature.update(JSON.stringify(track))
+  const performancePlan = planPerformance(rows, duration, performance, track)
   const hash = signature
     .update(
       JSON.stringify([

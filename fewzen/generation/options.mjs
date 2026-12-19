@@ -1,3 +1,5 @@
+import { motionClips } from '../three/motion-library.mjs'
+import { existsSync } from 'node:fs'
 import { defaults as performanceDefaults, poseLimits, styles, moods } from '../three/performance.mjs'
 import languages from '../lab/languages.json' with { type: 'json' }
 import { choices, emotions, cues, filmSettings, catalogue } from '../lab/film.mjs'
@@ -11,6 +13,9 @@ const base = {
 export const presets = Object.fromEntries(
   Object.entries({
     business: {},
+    fast: { engine: '3d', quality: 'preview' },
+    production: { engine: '3d', quality: 'standard' },
+    cinematic: { engine: '3d', quality: 'cinematic' },
     '3d': { engine: '3d' },
     studio: { portrait: 'studio' },
     relaxed: { portrait: 'relaxed' },
@@ -29,18 +34,25 @@ export const capabilities = {
   engine: [...choices.engine, '3d'],
   quality3d: ['preview', 'standard', 'cinematic', '4k'],
   performanceDefaults,
+  motionClip: ['none', ...motionClips()],
   poseLimits,
   style3d: Object.keys(styles),
   emotion3d: moods,
   maxLines3d: 2000,
   maxText3d: 200000,
   voice: [base.voice],
+  mastering: ['standard', 'studio'],
+  generator: ['voxcpm2', 'classic', 'omnivoice'],
+  englishGenerator: existsSync(new URL('../../.fewzen-avatar/matthew/voxcpm2-8bit/model.safetensors', import.meta.url)) ? 'voxcpm2' : 'classic',
+  delivery: ['conversational', 'presenter', 'storytelling'],
+  takes: [1, 2, 3],
   language: Object.keys(languages),
   languageLabels: Object.fromEntries(Object.entries(languages).map(([code, { label }]) => [code, label])),
   emotion: emotions,
   cue: cues,
   expression: ['neutral', 'thinking', 'looking', 'smile'],
   mode: ['video', 'audio', 'script'],
+  encoder: ['software', 'hardware'],
   camera: ['both', 'edited', 'fixed', 'cinematic'],
   background: ['studio', 'transparent'],
   priority: ['normal', 'high', 'low'],
@@ -96,7 +108,7 @@ export function resolveJob(input) {
   const avatar = input.avatar ?? {}
   keys(avatar, ['portrait', 'mouth', 'engine'])
   const v = typeof input.voice === 'string' ? { name: input.voice } : (input.voice ?? {})
-  keys(v, ['name', 'language', 'pronunciation'])
+  keys(v, ['name', 'language', 'pronunciation', 'mastering', 'generator', 'delivery', 'takes'])
   const voice = pick('voice', v.name ?? preset.voice)
   const requested = v.language ?? input.language ?? preset.language
   const language = pick(
@@ -134,6 +146,7 @@ export function resolveJob(input) {
       Math.abs((performance.pose.headYaw ?? 0) - (performance.pose.bodyYaw ?? 0)) <= 30,
       'Keep body and head yaw within 30 degrees of each other',
     )
+    pick('motionClip', performance.motionClip)
     pick('style3d', performance.style)
     pick('emotion3d', performance.emotion)
     for (const k of ['intensity', 'headMovement', 'eyeContact']) {
@@ -142,12 +155,25 @@ export function resolveJob(input) {
     }
     check(['natural', 'off'].includes(performance.gestures), 'Choose natural or off for gestures')
     check(['adaptive', 'off'].includes(performance.blink), 'Choose adaptive or off for blink')
+    check(typeof performance.hands === 'boolean', 'Use a boolean for hands')
+    check(['standing', 'seated'].includes(performance.posture), 'Choose standing or seated')
     check(typeof performance.breathing === 'boolean', 'Use a boolean for breathing')
     check(
       Number.isInteger(performance.seed) && performance.seed >= 0 && performance.seed < 2 ** 32,
       'Use an unsigned 32-bit performance seed',
     )
   }
+  const generator = pick('generator', v.generator ?? (language === 'en' ? capabilities.englishGenerator : 'classic'))
+  check(language === 'en' || generator === 'classic', 'Use the classic language router for non-English speech')
+  const directed = generator === 'voxcpm2'
+  check(directed || (v.delivery === undefined && v.takes === undefined), 'Delivery and take selection require VoxCPM2')
+  const speech = directed ? {
+    generator,
+    greetingCheck: 1,
+    delivery: pick('delivery', v.delivery ?? 'conversational'),
+    takes: pick('takes', v.takes ?? 1),
+    emotion: performance?.emotion ?? 'automatic',
+  } : { generator }
   let script
   try {
     script = filmSettings(
@@ -247,6 +273,7 @@ export function resolveJob(input) {
     'background',
     'followCamera',
     'quality',
+    'encoder',
     'resolution',
     'fps',
     'audio',
@@ -269,7 +296,9 @@ export function resolveJob(input) {
     'Transparent MOV files require an alpha-aware player. Disable HTML review.',
   )
   check(three || output.quality === undefined, 'Quality profiles require 3D')
-  const quality = three ? pick('quality3d', output.quality ?? 'standard') : undefined
+  check(!three || output.encoder === undefined, '3D manages its own hardware encoder')
+  const encoder = three ? undefined : pick('encoder', output.encoder ?? 'software')
+  const quality = three ? pick('quality3d', output.quality ?? preset.quality ?? 'standard') : undefined
   const resolution = quality === 'preview' ? '720p' : quality === '4k' ? '2160p' : '1080p'
   check(
     (output.resolution ?? resolution) === resolution && (output.fps ?? 30) === 30,
@@ -307,6 +336,9 @@ export function resolveJob(input) {
     background,
     followCamera,
     quality,
+    encoder,
+    speech,
+    mastering: pick('mastering', v.mastering ?? 'standard'),
     performance,
     room: input.room,
     at,

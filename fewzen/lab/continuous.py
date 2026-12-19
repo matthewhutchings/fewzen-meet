@@ -77,7 +77,7 @@ def faces(pipe, mouth, controls):
     yield from mouth.frames(frames, None, None, cues=cues)
 
 
-def write_video(target, path, renderer, frames, body, fps, *, finish=None, crf=14):
+def write_video(target, path, renderer, frames, body, fps, *, finish=None, crf=14, encoder="software"):
     """Mux the original dialogue. Copy AAC without another lossy encode."""
     codec = subprocess.check_output(
         [
@@ -116,14 +116,11 @@ def write_video(target, path, renderer, frames, body, fps, *, finish=None, crf=1
         "0:v",
         "-map",
         "1:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        str(crf),
-        "-threads",
-        "5",
+        *(
+            ["-c:v", "h264_videotoolbox", "-allow_sw", "0", "-b:v", "12M"]
+            if encoder == "hardware"
+            else ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-threads", "5"]
+        ),
         "-pix_fmt",
         "yuv420p",
         *audio,

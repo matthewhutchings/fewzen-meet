@@ -8,7 +8,22 @@ This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on m
 
 Paste spoken text, give a brief or import a saved film script such as `.fewzen-avatar/matthew/homepage.json`. The JSON editor represents the complete request. Add `"mode": "audio"` to a saved script for a voice preview. A full render is the default. Use **Edit copy** to change a submitted request. The original job stays intact.
 
-Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. Single-camera selections filter delivery files. Detail and Live produce both cuts internally. The 3D engine renders only the requested views. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. All engines render only the requested cameras. Detail and Live share one face pass across views. Choosing a single camera saves the second composition and encode. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+
+## Queue performance
+
+| Preset | Engine | Default output |
+|---|---|---|
+| `matthew-fast` | 3D preview | 720p, edited camera |
+| `matthew-production` | 3D standard | 1080p, edited camera |
+| `matthew-cinematic` | 3D cinematic | 1080p, detailed hair and shadows |
+| `matthew-business` | Detail | 1080p, both cameras |
+
+These presets use 30 fps. Choose the cinematic camera separately for a moving lens. For Detail and Live only, `output.encoder` can be `software` (x264, default) or `hardware` (Apple VideoToolbox H.264 at 12 Mbps). The hardware option requires compatible macOS hardware and FFmpeg support. It changes compression and file size. It does not accelerate face generation.
+
+The queue samples host CPU, Apple GPU and free memory every two seconds. The API exposes `resources`, `workers`, per-stage `timings` in seconds, cache reuse and active render progress. Detail FPS and ETA cover the face pass. 3D estimates cover rendering. Neither includes final delivery packaging.
+
+The queue keeps a local speech process and the 3D browser warm for up to five minutes after their respective stages. The speech process reuses models for the same language and voice reference. Completed non-brief requests with the same render settings can reuse files within the server session. Changed scripts, camera settings or performance controls require a fresh render. Cancel and retry use the same job's checkpoints.
 
 ## Long-form 3D
 
@@ -92,6 +107,9 @@ In **Voice, appearance & delivery**, select **Matthew 3D** and choose a delivery
     "eyeContact": 0.84,
     "blink": "adaptive",
     "breathing": true,
+    "posture": "standing",
+    "hands": false,
+    "motionClip": "none",
     "seed": 42
   },
   "lines": [
@@ -101,9 +119,17 @@ In **Voice, appearance & delivery**, select **Matthew 3D** and choose a delivery
 }
 ```
 
-All performance fields are optional. The example shows their defaults. Choose `style` from professional, conversational, sales, educational, friendly, serious or energetic. Automatic emotion uses non-neutral line emotions, expression cues, punctuation and delivery style. To direct the entire take, set `emotion` to neutral, confidence, curiosity, concern, amusement, enthusiasm, reassurance, thoughtfulness, seriousness, surprise or empathy. Explicit line expressions and spoken emphasis can still move the face. These settings affect visible performance only. They preserve Matthew's voice recording, phoneme timings and speech pace.
+All performance fields are optional. The example shows their defaults. Choose `style` from professional, conversational, sales, educational, friendly, serious or energetic. Automatic emotion uses non-neutral line emotions, expression cues, punctuation and delivery style. To direct the entire take, set `emotion` to neutral, confidence, curiosity, concern, amusement, enthusiasm, reassurance, thoughtfulness, seriousness, surprise or empathy. Explicit line expressions and spoken emphasis can still move the face. With VoxCPM2, the emotion also directs speech. Pose, head movement, and eye contact only affect animation.
 
 Use values between 0 and 1 for intensity, headMovement and eyeContact. Eye contact adjusts the extent of glances. Set gestures or blink to `off`, or breathing to false, to suppress automatic movement in that area. The unsigned 32-bit motion seed controls variations in posture, gaze and blinking independently of the voice seed. Find these choices in `GET /v1/capabilities` under style3d, emotion3d and performanceDefaults. A saved 3D script includes its performance settings.
+
+### Directing body language
+
+Select **Production · 3D 1080p** for the standard 30 fps version. The planner follows sentence boundaries and measured pauses within one take. It varies emphasis on consecutive questions and recognizes selected English phrases for warmth. Use explicit emotions for precise direction across languages.
+
+- **Posture** accepts `standing` or `seated`. Seated shifts the torso forward and reduces sway in the same upper-body framing.
+- **Movement reference** accepts a local name from `GET /v1/capabilities` under `motionClip`. The default `none` uses generated movement. Set `gestures` to `off` to suppress imported movement too.
+- **Hand gestures** enables experimental articulated hands in rendered video. They can enter from the lower edge during emphasis. They are off by default.
 
 ## Languages
 
@@ -180,10 +206,61 @@ Supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks an
 | POST /assets | Upload raw JPEG or PNG bytes using the matching Content-Type, up to 10 MiB and 8192 px per side. Pass the returned ID as room |
 | GET /files/{id}/{name} | Fetch an artifact listed in files. Byte ranges are supported |
 
-One worker runs at a time. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
+One video renders at a time. During editing, 3D rendering or packaging, the queue can start one additional job to prepare its script and narration if CPU is below 75%, GPU is below 70% and at least 5 GB is free. If GPU readings are unavailable, dispatch stays serial. Pausing stops new dispatch. Already active work can finish. High priority runs first, then normal and low, oldest first within a priority. Set `scheduledAt` to an ISO timestamp including timezone for delayed dispatch. Progress is stage-based. Partial files are private. Retries resume at completed stage boundaries. Regeneration with unchanged supplied speech can reuse audio. Matching camera sources can also be reused for new output selections. A brief is drafted again on regeneration, so submit the completed script for exact wording.
 
 ## Optional notifications
 
 Set `FEWZEN_GENERATION_WEBHOOK` to one approved HTTPS endpoint and `FEWZEN_WEBHOOK_SECRET` to a separate random secret of at least 32 characters before launch. A job must supply the same exact URL in `webhook`. Without this configuration notifications are disabled. The receiver gets a JSON POST containing `event` (generation.completed, generation.failed or generation.cancelled) and `generation` (job summary including title, reference and relative file paths). No file bytes are sent. Verify `X-Fewzen-Signature` against `sha256=` plus the hex HMAC-SHA256 of the raw body. Deduplicate by job ID, attempt and status. The service makes up to four delivery attempts. Downloads are limited to the configured local network.
 
 Run tests with `node --test fewzen/generation/generation.test.mjs fewzen/lab/film.test.mjs`.
+
+### Audio mastering
+
+Use **Voice, appearance & delivery → Audio mastering** or send
+`"voice": {"name": "matthew", "mastering": "studio"}` on audio or video jobs.
+The default `standard` preserves the original mix. Studio trims low mids, adds
+speech presence, dynamically softens sibilance and uses gentler compression.
+Both target −18 LUFS and limit peaks. The mix applies to narration WAV, M4A and
+video soundtracks. The separate voice.wav animation track is unchanged.
+
+### Matthew delivery
+
+Install the pinned English model with `bash fewzen/lab/setup-voxcpm2.sh` and restart the queue.
+When installed, new English jobs default to VoxCPM2, conversational delivery and a single take.
+Check `GET /v1/capabilities` for `englishGenerator`. Older queued jobs retain their original route.
+Other languages keep their existing Qwen or OmniVoice mapping.
+
+```json
+{
+  "preset": "matthew-production",
+  "voice": { "generator": "voxcpm2", "delivery": "storytelling", "takes": 3 },
+  "lines": [{ "line": "It's Friday afternoon. What's changed since Monday?", "cue": "question" }]
+}
+```
+
+Choose conversational, presenter or storytelling. For a brief this also guides local drafting.
+Supplied wording is preserved. Use lines to keep related sentences together for delivery.
+Each additional take increases synthesis time. With 1–3 takes per line the queue ranks
+valid candidates by pace, dynamics, gaps and clipping. This is an acoustic estimate.
+It cannot verify the script or guarantee a human preference. See timing.json for
+selection.seed, scores and measured mid-line pauses in seconds relative to reply.
+To reuse one take, set its line seed and use one take with the same text and direction.
+3D uses the selected speech for articulation and inflections, and favours measured pauses
+for blinks, glances and breaths. To use an alternative, send
+`"voice":{"generator":"classic"}` or, for English, `"voice":{"generator":"omnivoice"}`
+without delivery or takes. The English classic engine is Qwen3-TTS.
+
+### Greeting checks
+
+For English VoxCPM2 lines starting with “Hi”, “Hello” or “Hey” followed by a word,
+the queue runs local Whisper on the first four seconds after pacing. It compares
+the greeting and next word before animation. It tolerates small spelling differences.
+If all requested takes fail, it tries up to two extra seeds, even on single-take
+jobs. If none pass, the job stops before video rendering. The check requires the
+offline Whisper model and Python environment installed by `fewzen/avatar/setup.sh`.
+No recording leaves the machine. Unusual names can be misheard. The check does
+not assess the rest of the script or detect every kind of audio noise.
+
+For successful checked lines, timing.json includes `selection.greetingVerified`,
+`selection.seed` and `selection.rejectedGreetings` (rejected seeds). Regenerating
+an earlier, unchecked job re-evaluates the cached voice takes.

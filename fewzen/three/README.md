@@ -121,3 +121,15 @@ The CLI keeps intermediate streams in a hidden .video-* directory for resuming w
 Recorded 3D rendering uses `performance.mjs` to plan line gestures, posture, glances, breaths and blinks on the absolute film clock. The local autocorrelation estimator follows pitch at 40 ms intervals. It combines pitch changes with voiced energy and attack strength to place eyebrow and chin accents. Local maxima are computed inside the existing two-second overlaps so they can be reconstructed without earlier segments. Live playback uses available voiced attacks and estimates phrase duration from the supplied text.
 
 The portrait maps the resulting motion to the existing neck and face rig plus asymmetric inner-brow, cheek and dimple targets, chin raise, nose flare, chest and shoulder displacement. Controls are procedural and calibrated for Matthew. They do not import a complete ARKit rig. See the [queue controls](../generation/README.md#3d-performance).
+
+## Local performance references
+
+Use a single-speaker video you have permission to use. From the repository root with the local measurement environment installed (MediaPipe, OpenCV, NumPy and the face landmarker at `.fewzen-avatar/lab/face.task`), run
+
+```sh
+.fewzen-avatar/lab/measure/bin/python fewzen/three/import_motion.py /path/to/take.mp4 calm-turn
+```
+
+Restart the generation service when idle and choose **Calm Turn** in **Movement reference** or send `"motionClip": "calm-turn"` inside `performance`. Supply a new lowercase name for each import. The first 60 seconds yield a local 30 Hz track of three relative head angles and two brow signals under `.fewzen-avatar/three-test/gestures/`. Source pixels and audio stay out of the track. Short references fade out and repeat with a gap on the global timeline. Speech still drives articulation.
+
+Posture affects the upper torso. The experimental video hand rig covers wrists, fingers and forearms in the portrait crop. Full-body poses and animated hand export to GLB are outside its scope.

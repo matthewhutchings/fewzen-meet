@@ -9,6 +9,8 @@ import tempfile
 
 import numpy as np
 from voices import Kokoro, rate
+import delivery
+import greeting_check
 from phone_clock import MODEL, PhoneClock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,7 +105,14 @@ def reference(data):
 
 
 class Matthew:
-    def __init__(self, language="en", direct=False):
+    def __init__(self, language="en", direct=False, speech=None):
+        self.speech = speech or {}
+        self.generator = self.speech.get("generator", "classic")
+        if self.generator not in ("classic", "voxcpm2", "omnivoice") or (
+            language != "en" and self.generator != "classic"
+        ):
+            raise ValueError("Unsupported Matthew voice generator for this language")
+        self.selection = None
         self.language = language
         os.environ["HF_HUB_OFFLINE"] = "1"
         self.path, self.transcript = reference(DATA)
@@ -113,8 +122,43 @@ class Matthew:
         self.clock = None
         self.clock_version = "ctc-en-1" if direct and language == "en" and MODEL.is_file() else "guide"
 
-    def speak(self, text, voice, speed, seed=DEFAULT_SEED):
-        wave = self.say(text, speed, seed)
+    def speak(self, text, voice, speed, seed=DEFAULT_SEED, instruction=None):
+        self.selection = None
+        if self.generator == "voxcpm2":
+            style = self.speech["delivery"]
+            check_greeting = greeting_check.greeting(text)
+            count = self.speech["takes"]
+            seeds = [(seed + 104729 * i) % 2**32 for i in range(count)]
+            if check_greeting:
+                # Only use fallback seeds if no requested candidate passed.
+                seeds.extend(k for k in (405, 217, 831, 1009) if k not in seeds)
+                seeds = seeds[:count + 2]
+            candidates, rejected = [], []
+            for i, candidate in enumerate(seeds):
+                if i >= count and candidates:
+                    break
+                try:
+                    audio = self.take(text, candidate, instruction)
+                    paced = self.say(text, speed, candidate, audio) if check_greeting else None
+                except ValueError as exc:
+                    if i + 1 == len(seeds) and not candidates:
+                        raise
+                    print(f"Rejected take {i + 1}: {exc}", flush=True)
+                    continue
+                if check_greeting and not greeting_check.verify(text, paced):
+                    rejected.append(candidate)
+                    print(f"Rejected take {i + 1}: unclear greeting", flush=True)
+                    continue
+                candidates.append((delivery.score(audio, text, style), candidate, audio, paced))
+            if not candidates:
+                raise ValueError("Could not verify the greeting. Check the name or try another seed.")
+            _, seed, chosen, paced = max(candidates, key=lambda c: c[0])
+            self.selection = dict(seed=seed, scores=[dict(seed=k, score=v) for v, k, _, _ in candidates])
+            if check_greeting:
+                self.selection.update(greetingVerified=True, rejectedGreetings=rejected)
+            wave = paced if check_greeting else self.say(text, speed, seed, chosen)
+        else:
+            wave = self.say(text, speed, seed)
         self.direct_timing = False
         if self.clock_version == "ctc-en-1":
             if self.clock is None:
@@ -133,12 +177,17 @@ class Matthew:
         )
         return wave, align(template, phones, wave)
 
-    def take(self, text, seed=DEFAULT_SEED):
+    def take(self, text, seed=DEFAULT_SEED, instruction=None):
         """Keep accepted sentence takes bit-identical across re-edits and renders."""
         import soundfile as sf
 
         qwen = LANGUAGES[self.language].get("qwen")
-        if qwen:
+        vox = self.generator == "voxcpm2"
+        if self.generator != "classic":
+            qwen = None
+        if vox:
+            settings = dict(text=text, instruct=instruction, max_tokens=min(512, 80 + 2 * len(text)))
+        elif qwen:
             settings = dict(
                 text=text,
                 ref_text=self.transcript if self.language == "en" else None,
@@ -150,7 +199,7 @@ class Matthew:
             settings = dict(
                 text=text, ref_text=self.transcript, lang_code=self.language
             )
-        revision = REVISION if qwen else OMNI_REVISION
+        revision = delivery.VOX_REVISION if vox else (REVISION if qwen else OMNI_REVISION)
         key = json.dumps([revision, self.digest, settings, seed], sort_keys=True)
         cache = LOCAL / "takes"
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -166,23 +215,30 @@ class Matthew:
 
         if self.model is None:
             weights = LOCAL / ("qwen-base" if qwen else "omnivoice")
+            if vox:
+                weights = LOCAL / "voxcpm2-8bit"
             if not (weights / "model.safetensors").is_file():
                 installer = "setup-matthew.sh" if qwen else "setup-omnivoice.sh"
+                if vox:
+                    installer = "setup-voxcpm2.sh"
                 raise FileNotFoundError(f"Run bash fewzen/lab/{installer}")
             self.model = load_model(str(weights))
-            if self.model.sample_rate != rate or (
+            if self.model.sample_rate != (48000 if vox else rate) or (
                 qwen and not self.model.speech_tokenizer.has_encoder
             ):
                 raise ValueError(
                     "Check the 24 kHz Matthew voice model and reference encoder"
                 )
         mx.random.seed(seed)
-        chunks = self.model.generate(
-            **settings, ref_audio=str(self.path), verbose=False
-        )
-        wave = np.concatenate(
-            [np.asarray(c.audio, dtype="f").reshape(-1) for c in chunks]
-        )
+        if vox:
+            wave = delivery.synthesize(self.model, settings, self.path)
+        else:
+            chunks = self.model.generate(
+                **settings, ref_audio=str(self.path), verbose=False
+            )
+            wave = np.concatenate(
+                [np.asarray(c.audio, dtype="f").reshape(-1) for c in chunks]
+            )
         if (
             not np.isfinite(wave).all()
             or not rate // 4
@@ -199,8 +255,9 @@ class Matthew:
             os.replace(partial, dest)
         return wave
 
-    def say(self, text, speed=1.0, seed=DEFAULT_SEED):
-        wave = self.take(text, seed)
+    def say(self, text, speed=1.0, seed=DEFAULT_SEED, wave=None):
+        if wave is None:
+            wave = self.take(text, seed)
         if speed != 1.0:
             wave = np.frombuffer(
                 subprocess.run(

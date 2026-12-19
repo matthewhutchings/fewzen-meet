@@ -74,7 +74,7 @@ export function dentalRig({ skull, add, patch, material, hinge, controls }) {
     // The lip opening shields the incisors from the key light.
     const enamel = teeth.material
     controls.push((s) => {
-      const light = 0.36 + 0.64 * soft(s.shape[0] * 2.85)
+      const light = (0.32 + 0.68 * soft(s.shape[0] * 2.65)) * (1 - 0.29 * s.shape[1])
       enamel.color.setHex(0xe5cfc3).multiplyScalar(light)
     })
     patch(

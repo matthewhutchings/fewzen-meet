@@ -27,6 +27,9 @@ const script = object({
     gestures: enumeration(['natural', 'off']),
     blink: enumeration(['adaptive', 'off']),
     breathing: { type: 'boolean' },
+    hands: { type: 'boolean' },
+    motionClip: enumeration(c.motionClip),
+    posture: enumeration(['standing', 'seated']),
     seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
   }),
   text,
@@ -40,6 +43,10 @@ const script = object({
       enumeration(c.voice),
       object({
         name: enumeration(c.voice),
+        mastering: enumeration(c.mastering),
+        generator: enumeration(c.generator),
+        delivery: enumeration(c.delivery),
+        takes: { type: 'integer', enum: c.takes },
         language: enumeration(c.language),
         pronunciation: { type: 'object' },
       }),
@@ -82,6 +89,7 @@ const script = object({
       object({
         mode: enumeration(c.mode),
         camera: enumeration(c.camera),
+        encoder: enumeration(c.encoder),
         background: enumeration(c.background),
         followCamera: {
           type: 'boolean',

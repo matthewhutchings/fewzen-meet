@@ -258,7 +258,7 @@ def read_frames(data, count):
             yield np.frombuffer(pixels, "u1").reshape(512, 512, 3)
 
 
-def export(folder, name, data, body, room=None, *, defined=False):
+def export(folder, name, data, body, room=None, *, defined=False, camera="both", encoder="software"):
     import cv2
 
     cv2.setNumThreads(2)
@@ -266,10 +266,12 @@ def export(folder, name, data, body, room=None, *, defined=False):
     from flashhead.definition import Definition
 
     definition = Definition(name) if defined else None
-    for file, view in (
-        ("presenter", Bust(name, upper_body=True)),
-        ("film", Edit(name, beats, room)),
-    ):
+    views = []
+    if camera in ("both", "fixed"):
+        views.append(("presenter", Bust(name, upper_body=True)))
+    if camera in ("both", "edited"):
+        views.append(("film", Edit(name, beats, room)))
+    for file, view in views:
 
         def finish(image, index):
             tight = file == "film" and next(
@@ -286,13 +288,14 @@ def export(folder, name, data, body, room=None, *, defined=False):
             FPS,
             finish=finish if defined else None,
             crf=11 if defined else 14,
+            encoder=encoder,
         )
 
 
-def render(folder, name, engine, room, treatment="restrained"):
+def render(folder, name, engine, room, treatment="restrained", camera="both", encoder="software"):
     data, body = prepare(folder, name, engine, treatment)
     try:
-        export(folder, name, data, body, room, defined=treatment == "restrained")
+        export(folder, name, data, body, room, defined=treatment == "restrained", camera=camera, encoder=encoder)
     finally:
         data.unlink(missing_ok=True)
         data.with_suffix(".npy").unlink(missing_ok=True)
@@ -307,6 +310,8 @@ if __name__ == "__main__":
         "--portrait", choices=("business", "studio", "relaxed"), default="business"
     )
     parser.add_argument("--engine", choices=("detail", "live"), default="detail")
+    parser.add_argument("--camera", choices=("both", "fixed", "edited"), default="both")
+    parser.add_argument("--encoder", choices=("hardware", "software"), default="software")
     parser.add_argument("--room", type=Path)
     parser.add_argument("--mouth", choices=("stable", "restrained"))
     args = parser.parse_args()
@@ -318,4 +323,4 @@ if __name__ == "__main__":
     treatment = args.mouth or saved.get("mouth", "restrained")
     if treatment not in ("stable", "restrained"):
         parser.error("Unknown mouth setting")
-    render(args.folder, args.portrait, args.engine, args.room, treatment)
+    render(args.folder, args.portrait, args.engine, args.room, treatment, args.camera, args.encoder)
