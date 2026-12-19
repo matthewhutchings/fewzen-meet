@@ -1,3 +1,5 @@
+import { networkInterfaces } from 'node:os'
+import { BlockList, isIPv4 } from 'node:net'
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { join, resolve, extname } from 'node:path'
@@ -16,6 +18,7 @@ const mime = {
   '.json': 'application/json',
   '.txt': 'text/plain',
   '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
   '.m4a': 'audio/mp4',
   '.wav': 'audio/wav',
   '.jpg': 'image/jpeg',
@@ -24,7 +27,7 @@ const mime = {
   '.vtt': 'text/vtt',
   '.zip': 'application/zip',
 }
-const random = () => randomBytes(32).toString('hex')
+
 async function body(req, limit = 512 * 1024) {
   const chunks = []
   let length = 0
@@ -50,7 +53,11 @@ async function download(req, res, file, name) {
   const headers = {
     'Content-Type': mime[extname(name)],
     'Accept-Ranges': 'bytes',
-    'Content-Disposition': (name.endsWith('.zip') ? 'attachment' : 'inline') + '; filename="' + name + '"',
+    'Content-Disposition':
+      (name.endsWith('.zip') || name.endsWith('.mov') ? 'attachment' : 'inline') +
+      '; filename="' +
+      name +
+      '"',
   }
   let start = 0,
     end = size - 1
@@ -106,19 +113,33 @@ async function asset(req, home) {
     await rm(tmp, { force: true })
   }
 }
-export async function start(home, port) {
+export function subnet(address, prefix) {
+  check(
+    isIPv4(address) && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(address),
+    'Choose a private IPv4 address',
+  )
+  check(Number.isInteger(prefix) && prefix >= 8 && prefix <= 32, 'Invalid network prefix')
+  const clients = new BlockList()
+  clients.addSubnet(address, Math.max(prefix, 24))
+  return clients
+}
+
+export async function start(home, port, address) {
   process.umask(0o077)
   await mkdir(join(home, 'assets'), { recursive: true })
-  const keyFile = join(home, 'api.key')
-  await writeFile(keyFile, random(), { flag: 'wx' }).catch((e) => {
-    if (e.code !== 'EEXIST') throw e
-  })
-  const key = (await readFile(keyFile, 'utf8')).trim()
-  check(key.length >= 32, 'Invalid local API key')
-  const session = random()
-  let q, host
+  let clients
+  if (address) {
+    const nic = Object.values(networkInterfaces())
+      .flat()
+      .find((iface) => !iface.internal && iface.address === address)
+    if (nic?.cidr) clients = subnet(address, Number(nic.cidr.split('/')[1]))
+    else console.warn('LAN address unavailable. Serving on loopback only.')
+  }
+  let q
   const streams = new Set()
-  const server = createServer(async (req, res) => {
+  const handle = async (req, res) => {
+    const { localAddress, localPort, remoteAddress } = req.socket
+    const host = localAddress + ':' + localPort
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'same-origin')
@@ -134,6 +155,11 @@ export async function start(home, port) {
       const h = req.headers,
         post = req.method === 'POST',
         read = ['GET', 'HEAD'].includes(req.method)
+      check(
+        localAddress === '127.0.0.1' ? remoteAddress === '127.0.0.1' : clients?.check(remoteAddress),
+        'Local network only',
+        403,
+      )
       check(h.host === host && (!h.origin || h.origin === 'http://' + host), 'Use the local dashboard', 403)
       const path = new URL(req.url, 'http://' + host).pathname
       if (read && path === '/') {
@@ -141,23 +167,6 @@ export async function start(home, port) {
         res.end(await readFile(new URL('./index.html', import.meta.url)))
         return
       }
-      if (
-        post &&
-        path === '/session' &&
-        h.origin === 'http://' + host &&
-        h['sec-fetch-site'] === 'same-origin' &&
-        h['x-fewzen'] === 'dashboard'
-      ) {
-        res.setHeader(
-          'Set-Cookie',
-          'fewzen_' + server.address().port + '=' + session + '; HttpOnly; SameSite=Strict; Path=/v1/',
-        )
-        return send({ ready: true })
-      }
-      const browser =
-        h.cookie?.split('; ').includes('fewzen_' + server.address().port + '=' + session) &&
-        (!post || h.origin === 'http://' + host)
-      check(browser || h.authorization === 'Bearer ' + key, 'API key required', 401)
       const idem = h['idempotency-key']
       let m
       if (read) {
@@ -232,23 +241,29 @@ export async function start(home, port) {
       if (!res.headersSent) send({ error: e.status ? e.message : 'Local service error' }, e.status ?? 500)
       else res.destroy()
     }
-  })
+  }
+  const server = createServer(handle)
+  const lan = clients && createServer(handle)
   const lock = new DatabaseSync(join(home, 'worker.lock'))
   try {
     lock.exec('BEGIN EXCLUSIVE')
     await new Promise((ok, fail) => server.once('error', fail).listen(port, '127.0.0.1', ok))
-    host = '127.0.0.1:' + server.address().port
+    if (lan)
+      await new Promise((ok, fail) => lan.once('error', fail).listen(server.address().port, address, ok))
     q = queue(home)
   } catch (e) {
     lock.close()
     server.close()
+    lan?.close()
     throw e
   }
   return {
-    url: 'http://' + host,
+    url: 'http://127.0.0.1:' + server.address().port,
+    lanUrl: lan && 'http://' + address + ':' + server.address().port,
     close() {
       for (const res of streams) res.end()
       server.close()
+      lan?.close()
       q.close(() => lock.close())
     },
   }
@@ -256,8 +271,15 @@ export async function start(home, port) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.chdir(root)
   const port = Number(process.env.FEWZEN_GENERATION_PORT ?? 8791)
-  const service = await start(resolve('.fewzen-avatar/generation'), port)
+  const home = resolve('.fewzen-avatar/generation')
+  const address =
+    process.env.FEWZEN_GENERATION_LAN ??
+    (await readFile(join(home, 'lan-address'), 'utf8').catch((e) => {
+      if (e.code !== 'ENOENT') throw e
+      return ''
+    }))
+  const service = await start(home, port, address.trim())
   console.log('Fewzen generation studio · ' + service.url)
-  console.log('Private API key in .fewzen-avatar/generation/api.key')
+  if (service.lanUrl) console.log('LAN access without authentication · ' + service.lanUrl)
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close())
 }

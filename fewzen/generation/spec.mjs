@@ -7,6 +7,28 @@ const input = { $ref: '#/components/schemas/Generation' }
 const script = object({
   title: text,
   reference: text,
+  performance: object({
+    pose: object(
+      Object.fromEntries(
+        Object.entries(c.poseLimits).map(([key, [minimum, maximum]]) => [
+          key,
+          { type: 'number', minimum, maximum, default: 0 },
+        ]),
+      ),
+    ),
+    style: enumeration(c.style3d),
+    emotion: enumeration(c.emotion3d),
+    ...Object.fromEntries(
+      ['intensity', 'headMovement', 'eyeContact'].map((k) => [
+        k,
+        { type: 'number', minimum: 0, maximum: 1 },
+      ]),
+    ),
+    gestures: enumeration(['natural', 'off']),
+    blink: enumeration(['adaptive', 'off']),
+    breathing: { type: 'boolean' },
+    seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
+  }),
   text,
   brief: text,
   preset: enumeration(Object.keys(c.presets)),
@@ -39,7 +61,8 @@ const script = object({
   lines: {
     type: 'array',
     minItems: 1,
-    maxItems: 30,
+    maxItems: c.maxLines3d,
+    description: 'Up to 30 lines with detail/live or 2000 with 3d',
     items: {
       ...object({
         line: { ...text, maxLength: 210 },
@@ -59,10 +82,16 @@ const script = object({
       object({
         mode: enumeration(c.mode),
         camera: enumeration(c.camera),
+        background: enumeration(c.background),
+        followCamera: {
+          type: 'boolean',
+          description: 'Track the cinematic camera with head and eyes. Defaults to true.',
+        },
         audio: { type: 'boolean' },
         captions: { type: 'boolean' },
         review: { type: 'boolean' },
-        resolution: enumeration(['1080p']),
+        quality: enumeration(c.quality3d),
+        resolution: enumeration(['720p', '1080p', '2160p']),
         fps: { type: 'integer', enum: [30] },
       }),
       {
@@ -120,9 +149,7 @@ operation('post', 'assets', 'Upload a room image', 201).requestBody = {
 export const spec = {
   openapi: '3.0.3',
   info: { title: 'Fewzen Generation', version: '1.0.0' },
-  security: [{ bearer: [] }],
   components: {
-    securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
     schemas: {
       Generation: {
         ...script,

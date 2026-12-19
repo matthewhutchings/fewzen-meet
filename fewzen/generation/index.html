@@ -318,7 +318,7 @@
         <label
           >Input<select id="source">
             <option value="text">Spoken text</option>
-            <option value="brief">AI brief · English</option>
+            <option value="brief">AI brief</option>
             <option value="json">Full request · JSON</option>
           </select></label
         >
@@ -333,15 +333,53 @@
           <details>
             <summary>Voice, appearance &amp; delivery</summary>
             <div class="pair">
-              <label>Voice<select id="voice"></select></label
+              <label>Voice<input readonly value="Matthew" /></label
               ><label>Language<select id="language"></select></label>
               <label>Portrait<select id="portrait"></select></label
               ><label>Engine<select id="engine"></select></label>
               <label>Mouth<select id="mouth"></select></label
               ><label>Camera<select id="camera"></select></label>
-              <label>Priority<select id="priority"></select></label
+              <label id="profile" hidden>3D quality<select id="quality3d"></select></label
+              ><label>Priority<select id="priority"></select></label
               ><label>Start after<input id="when" type="datetime-local" /></label>
             </div>
+            <div class="pair" id="acting" hidden>
+              <label
+                >Background<select id="background">
+                  <option value="studio">Studio · MP4</option>
+                  <option value="transparent">Transparent · MOV</option>
+                </select></label
+              >
+              <label id="tracking" hidden
+                >Follow camera<select id="followCamera">
+                  <option value="on">On · Look into lens</option>
+                  <option value="off">Off · Face forward</option>
+                </select></label
+              >
+              <label>Delivery<select id="style3d"></select></label>
+              <label>Emotion<select id="emotion3d"></select></label>
+              <label>Intensity<input type="number" id="intensity" min="0" max="1" step=".01" /></label>
+              <label
+                >Head movement<input type="number" id="headMovement" min="0" max="1" step=".01"
+              /></label>
+              <label>Eye contact<input type="number" id="eyeContact" min="0" max="1" step=".01" /></label>
+              <label>Motion seed<input type="number" min="0" max="4294967295" id="motionSeed" /></label>
+            </div>
+            <section id="posing" hidden>
+              <label
+                >Body &amp; head position<select id="posePreset">
+                  <option value="neutral">Centred</option>
+                  <option value="presenter">Presenter · right of frame</option>
+                  <option value="interview">Interview · left of frame</option>
+                  <option value="custom" disabled>Custom</option>
+                </select></label
+              >
+              <div class="pair" id="poseFields"></div>
+              <small
+                >Positive values turn right, lean forward, lower the chin or tilt clockwise. Position moves
+                right and up. Keep turns within 30° of each other. Camera tracking adds to this pose.</small
+              >
+            </section>
             <label
               >Room image for edited video<input id="room" type="file" accept="image/jpeg,image/png"
             /></label>
@@ -377,7 +415,7 @@
           ? {}
           : {
               method: 'POST',
-              headers: { 'Content-Type': file ? data.type : 'application/json', 'X-Fewzen': 'dashboard' },
+              headers: { 'Content-Type': file ? data.type : 'application/json' },
               body: file ? data : JSON.stringify(data),
             }
       const r = await fetch(path, req)
@@ -388,13 +426,34 @@
     function fail(e) {
       $('message').textContent = e.message
     }
-    const fields = ['voice', 'language', 'portrait', 'engine', 'mouth']
+    const fields = ['language', 'portrait', 'engine', 'mouth']
     let caps,
       paused,
       last,
       previous = 'text'
+    function cameraOptions() {
+      $('tracking').hidden = $('camera').value !== 'cinematic'
+    }
+    function profile() {
+      const three = $('engine').value === '3d'
+      $('profile').hidden = !three
+      $('acting').hidden = !three
+      $('posing').hidden = !three
+      for (const el of $('poseFields').querySelectorAll('input')) el.disabled = !three
+      for (const k of ['portrait', 'mouth', 'room']) $(k).disabled = three
+      if (three) {
+        $('portrait').value = 'business'
+        $('mouth').value = 'restrained'
+        $('room').value = ''
+      }
+      $('camera').querySelector('[value=cinematic]').disabled = !three
+      $('camera').value = three ? 'edited' : 'both'
+      cameraOptions()
+      change()
+    }
     function preset() {
       for (const k of fields) $(k).value = caps.presets[$('preset').value][k]
+      profile()
     }
     function request() {
       const obj = {
@@ -402,6 +461,24 @@
         mode: $('mode').value,
         priority: $('priority').value,
         output: { camera: $('camera').value },
+      }
+      if ($('engine').value === '3d') {
+        obj.output.quality = $('quality3d').value
+        obj.output.background = $('background').value
+        if (obj.output.camera === 'cinematic') obj.output.followCamera = $('followCamera').value === 'on'
+        obj.performance = {
+          pose: Object.fromEntries(
+            Object.keys(caps.poseLimits)
+              .map((k) => [k, +$(k).value])
+              .filter(([, v]) => v !== 0),
+          ),
+          style: $('style3d').value,
+          emotion: $('emotion3d').value,
+          seed: +$('motionSeed').value,
+          intensity: +$('intensity').value,
+          headMovement: +$('headMovement').value,
+          eyeContact: +$('eyeContact').value,
+        }
       }
       for (const k of fields) obj[k] = $(k).value
       if ($('title').value.trim()) obj.title = $('title').value.trim()
@@ -423,7 +500,9 @@
         ? 'Edit the entire request, including individual line cues.'
         : mode === 'brief'
           ? 'Uses the local service catalogue and Ollama.'
-          : 'Up to 30 lines, 210 characters each.'
+          : $('engine').value === '3d'
+            ? 'Up to 2,000 lines. Long sentences split at word boundaries.'
+            : 'Up to 30 lines, 210 characters each.'
       $('content').placeholder =
         mode === 'brief' ? 'Describe your audience and idea.' : 'Write a sentence per line.'
       if (json && previous !== 'json') {
@@ -506,7 +585,11 @@
           j.position
             ? 'Queued · ' + j.position
             : j.status === 'running'
-              ? j.stage + ' ' + j.progress + '%'
+              ? j.stage +
+                ' ' +
+                j.progress +
+                '%' +
+                (j.etaSeconds ? ' · ~' + Math.ceil(j.etaSeconds / 60) + ' min remaining' : '')
               : j.status,
           'badge ' + j.status,
         ),
@@ -585,29 +668,62 @@
       }
     }
     async function boot() {
-      await api('/session', {})
       caps = await api('/v1/capabilities')
-      for (const k of [...fields, 'camera', 'priority', 'preset']) {
+      for (const k of [...fields, 'style3d', 'emotion3d', 'quality3d', 'camera', 'priority', 'preset']) {
         for (const name of k === 'preset' ? Object.keys(caps.presets) : caps[k]) {
           const title =
-            { en: 'English', it: 'Italian', es: 'Spanish' }[name] ||
+            caps.languageLabels?.[name] ||
             name
               .split('-')
               .map((s) => s[0].toUpperCase() + s.slice(1))
               .join(' ')
-          $(k).add(new Option(title, name))
+          $(k).add(new Option(name === '3d' ? '3D' : name === 'matthew-3d' ? 'Matthew 3D' : title, name))
         }
       }
+      const poses = {
+        neutral: {},
+        presenter: { bodyYaw: -24, headYaw: 0, bodyPitch: 2, bodyRoll: -2, headRoll: -2, x: 15 },
+        interview: { bodyYaw: 25, headYaw: 11, headRoll: 3, headPitch: 2, x: -16, y: -2 },
+      }
+      const poseLabels = {
+        bodyYaw: 'Body turn °',
+        headYaw: 'Head turn °',
+        bodyPitch: 'Body lean °',
+        headPitch: 'Chin down °',
+        bodyRoll: 'Body tilt °',
+        headRoll: 'Head tilt °',
+        x: 'Horizontal %',
+        y: 'Vertical %',
+      }
+      for (const [id, [min, max]] of Object.entries(caps.poseLimits)) {
+        const label = document.createElement('label')
+        label.textContent = poseLabels[id]
+        const field = document.createElement('input')
+        Object.assign(field, { type: 'number', min, max, step: 'any', value: 0, id })
+        field.oninput = () => {
+          $('posePreset').value = 'custom'
+        }
+        label.append(field)
+        $('poseFields').append(label)
+      }
+      $('posePreset').onchange = () => {
+        const pose = poses[$('posePreset').value]
+        for (const id of Object.keys(caps.poseLimits)) $(id).value = pose[id] ?? 0
+      }
+      for (const key of ['intensity', 'eyeContact', 'headMovement'])
+        $(key).value = caps.performanceDefaults[key]
+      $('style3d').value = caps.performanceDefaults.style
+      $('motionSeed').value = caps.performanceDefaults.seed
+      $('quality3d').value = 'standard'
+      $('camera').onchange = cameraOptions
+      $('engine').onchange = profile
       $('preset').onchange = preset
       preset()
       await refresh()
       setInterval(
         () =>
-          refresh().catch(async () => {
+          refresh().catch(() => {
             $('status').textContent = 'Reconnecting'
-            try {
-              await api('/session', {})
-            } catch {}
           }),
         2000,
       )

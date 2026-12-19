@@ -1,12 +1,15 @@
 """Record local film dialogue and map mouth cues to the final speech clock."""
 
+import hashlib
 import json
 import re
 import subprocess
 import sys
+from zipfile import BadZipFile
 from pathlib import Path
 import numpy as np
 from voices import Kokoro, rate, voices
+from matthew import LANGUAGES
 
 EMOTIONS = ("neutral", "curiosity", "concern", "confidence", "amusement")
 CUES = ("promise", "question", "explain", "example", "assure", "invite")
@@ -14,17 +17,16 @@ CUES = ("promise", "question", "explain", "example", "assure", "invite")
 
 def validate(script):
     lang = script.get("language", "en")
-    if lang not in ("en", "es", "it") or (
-        lang != "en" and script.get("voice") != "matthew"
-    ):
-        raise ValueError(
-            "Use en, es or it. Spanish and Italian film narration requires Matthew."
-        )
+    if not isinstance(lang, str) or lang not in LANGUAGES:
+        raise ValueError("Choose a language from " + ", ".join(LANGUAGES))
+    if lang != "en" and script.get("voice") != "matthew":
+        raise ValueError("Non-English film narration requires Matthew")
     if script.get("voice") not in (*voices, "matthew"):
         raise ValueError("Choose matthew or a local Kokoro voice")
     lines = script["lines"]
-    if not 1 <= len(lines) <= 30:
-        raise ValueError("Use 1 to 30 short lines")
+    limit = 2000 if script.get("engine") == "3d" else 30
+    if not 1 <= len(lines) <= limit:
+        raise ValueError(f"Use 1 to {limit} short lines")
     facts = {s["id"] for s in script.get("source", {}).get("services", [])}
     for item in lines:
         line = item["line"]
@@ -60,9 +62,17 @@ def validate(script):
     return lines
 
 
-def narrate(script, engine):
-    audio = [np.zeros(round(rate * 0.34), "f")]
-    pos = len(audio[0])
+def narrate(script, engine, cache=None, sink=None):
+    audio = []
+
+    def append(samples):
+        if sink is None:
+            audio.append(samples)
+        else:
+            sink.write(samples.tobytes())
+
+    pos = round(rate * 0.34)
+    append(np.zeros(pos, "f"))
     turns = []
     names = script.get("pronunciation", {})
     emotion = "neutral"
@@ -78,7 +88,16 @@ def narrate(script, engine):
             print(f"Matthew · line {i + 1}/{len(script['lines'])}", flush=True)
             if "seed" in item:
                 options["seed"] = item["seed"]
-        wav, phones = engine.speak(spoken, script["voice"], item["pace"], **options)
+        key = json.dumps([i, spoken, script["voice"], script.get("language"), item["pace"], options])
+        part = cache / (hashlib.sha256(key.encode()).hexdigest() + ".npz") if cache else None
+        if part and part.exists():
+            try:
+                with np.load(part, allow_pickle=False) as data:
+                    wav, phones = data["wav"], json.loads(str(data["phones"]))
+            except (BadZipFile, ValueError, KeyError, EOFError):
+                part.unlink()
+        if not part or not part.exists():
+            wav, phones = engine.speak(spoken, script["voice"], item["pace"], **options)
         wav = np.array(wav, dtype="f", copy=True)
         if (
             len(wav) < rate // 4
@@ -86,6 +105,10 @@ def narrate(script, engine):
             or abs(wav).max() <= 0.009
         ):
             raise ValueError(f"Bad synthesis on line {i + 1}")
+        if part and not part.exists():
+            tmp = part.with_suffix(".tmp.npz")
+            np.savez(tmp, wav=wav, phones=json.dumps(phones))
+            tmp.replace(part)
         # Only taper the trimmed silence. Preserve the model's phone clock.
         fade = np.linspace(0, 1, 96)
         wav[:96] *= fade
@@ -103,7 +126,7 @@ def narrate(script, engine):
                 line=item["line"],
             )
         )
-        audio.append(wav)
+        append(wav)
         # Both trimmers retain up to 125ms at the end, 45ms at the start.
         trailing = len(wav) - 1 - np.flatnonzero(np.abs(wav) > 0.009)[-1]
         gap = max(
@@ -113,10 +136,10 @@ def narrate(script, engine):
             - (round(0.045 * rate) if i < len(script["lines"]) - 1 else 0),
         )
         pos = end + gap
-        audio.append(np.zeros(gap, "f"))
+        append(np.zeros(gap, "f"))
     # Round up to a whole 30 fps frame, without changing the duration of speech.
-    audio.append(np.zeros(-pos % (rate // 30), "f"))
-    return np.concatenate(audio), turns
+    append(np.zeros(-pos % (rate // 30), "f"))
+    return (np.concatenate(audio) if sink is None else None), turns
 
 
 def record(source, out):
@@ -128,7 +151,19 @@ def record(source, out):
         engine = Matthew(script.get("language", "en"))
     else:
         engine = Kokoro()
-    wav, turns = narrate(script, engine)
+    cache = out / ".speech" if script.get("engine") == "3d" else None
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        # Write one line at a time. Both FFmpeg passes read the same file.
+        pcm = cache / "track.f32le"
+        with pcm.open("wb") as sink:
+            _, turns = narrate(script, engine, cache, sink)
+        length = pcm.stat().st_size // 4
+        payload = None
+    else:
+        wav, turns = narrate(script, engine)
+        length = len(wav)
+        payload = wav.tobytes()
     out.mkdir(parents=True, exist_ok=True)
     # Two-pass loudness measurement. Linear gain keeps the natural dynamics.
     base = [
@@ -142,7 +177,7 @@ def record(source, out):
         "-ac",
         "1",
         "-i",
-        "-",
+        str(pcm) if cache else "-",
     ]
     analysis = subprocess.run(
         [
@@ -153,7 +188,7 @@ def record(source, out):
             "null",
             "-",
         ],
-        input=wav.tobytes(),
+        input=payload,
         stderr=subprocess.PIPE,
         check=True,
     )
@@ -175,14 +210,16 @@ def record(source, out):
             "-y",
             str(out / "voice.wav"),
         ],
-        input=wav.tobytes(),
+        input=payload,
         check=True,
     )
+    if cache:
+        pcm.unlink()
     (out / "timing.json").write_text(json.dumps(turns, ensure_ascii=False, indent=2))
     (out / "script.txt").write_text("\n\n".join(t["line"] for t in turns) + "\n")
     count = len(turns)
     unit = "line" if count == 1 else "lines"
-    print(f"{count} {unit} · {len(wav) / rate:.2f}s · {gain:+.1f}dB")
+    print(f"{count} {unit} · {length / rate:.2f}s · {gain:+.1f}dB")
 
 
 def master(folder):

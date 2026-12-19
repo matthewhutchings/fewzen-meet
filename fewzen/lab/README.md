@@ -25,6 +25,8 @@ Use `expression` for a single gesture over the current emotion. Add `"expression
 ```
 
 
+For language codes, models and setup see [Generation languages](../generation/README.md#languages). Use the canonical codes in saved film scripts.
+
 To render the Spanish Business film, run `./Fewzen.command --film .fewzen-avatar/matthew/business-es.json`. For Italian, use `.fewzen-avatar/matthew/business-it.json`. Supply translated lines and pronunciations with `"language": "it"` or `"language": "es"` and `"voice": "matthew"`. This uses the speaker embedding from the recording and language-specific phonemes for mouth timing. Omitting the language keeps the English default.
 
 The script generator uses the local Ollama model `qwen3:8b`. With a fresh catalogue, the launcher reads the hidden key or uses `FEWZEN_MCP_KEY`. A dedicated client reads the Fewzen workspace guide and service library only. The local model receives the brief, service IDs, titles and selected descriptions. No client workspaces or prices are needed. Use the saved service list to work offline.

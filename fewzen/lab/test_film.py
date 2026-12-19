@@ -12,6 +12,31 @@ from flashhead.stable import StableMouth
 
 
 class FilmTests(unittest.TestCase):
+    def test_long_voice_checkpoint_and_limits(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        item = dict(line="Hello.", cue="explain", pace=1, pause=350)
+        script = dict(voice="matthew", engine="3d", lines=[item] * 31)
+        with self.assertRaises(ValueError):
+            validate(dict(script, engine="detail"))
+        with self.assertRaises(ValueError):
+            validate(dict(script, lines=[item] * 2001))
+        engine = Mock()
+        engine.speak.return_value = (np.full(rate, 0.2, "f"), [["n", 0.12]])
+        with TemporaryDirectory() as folder:
+            wav, turns = narrate(script, engine, Path(folder))
+            resumed, timing = narrate(script, engine, Path(folder))
+            self.assertEqual(engine.speak.call_count, 31)
+            self.assertEqual(turns, timing)
+            np.testing.assert_array_equal(resumed, wav)
+            self.assertEqual(len(wav) % (rate // 30), 0)
+            next(Path(folder).glob("*.npz")).write_bytes(b"broken")
+            with (Path(folder) / "track").open("wb") as sink:
+                narrate(script, engine, Path(folder), sink)
+            self.assertEqual(engine.speak.call_count, 32)
+            self.assertEqual((Path(folder) / "track").read_bytes(), wav.tobytes())
+
     def test_emotion_continues_across_gaps_and_blends_without_reset(self):
         t = np.arange(200) / 25
         spans = [(i, i, i + 1, i) for i in range(0, 8, 2)]
@@ -143,7 +168,8 @@ class FilmTests(unittest.TestCase):
         line = dict(line="¿Qué pasa después?", pace=1, pause=350, cue="question")
         script = dict(language="es", voice="matthew", lines=[line])
         validate(script)
-        validate(dict(script, language="it"))
+        for code in ("it", "de", "fr", "nl", "pl", "pt-BR", "sv"):
+            validate(dict(script, language=code))
         for invalid in (dict(voice="fable"), dict(language="unknown")):
             with self.assertRaises(ValueError):
                 validate({**script, **invalid})

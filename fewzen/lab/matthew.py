@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".fewzen-avatar" / "matthew"
 DATA = ROOT / "matthew-ai-voice-training-upload"
 REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
+OMNI_REVISION = "6119f7072580cc30c3cbdf496269216b03ad9742"
+LANGUAGES = json.loads(Path(__file__).with_name("languages.json").read_text())
 DEFAULT_SEED = 217
 
 
@@ -116,7 +118,7 @@ class Matthew:
             text,
             "fable",
             speed,
-            lang="en-gb" if self.language == "en" else self.language,
+            lang=LANGUAGES[self.language]["phonemes"],
         )
         return wave, align(template, phones, wave)
 
@@ -124,16 +126,21 @@ class Matthew:
         """Keep accepted sentence takes bit-identical across re-edits and renders."""
         import soundfile as sf
 
-        settings = dict(
-            text=text,
-            ref_text=self.transcript if self.language == "en" else None,
-            lang_code={"en": "english", "es": "spanish", "it": "italian"}[
-                self.language
-            ],
-            temperature=0.72,
-            max_tokens=min(512, 60 + 2 * len(text)),
-        )
-        key = json.dumps([REVISION, self.digest, settings, seed], sort_keys=True)
+        qwen = LANGUAGES[self.language].get("qwen")
+        if qwen:
+            settings = dict(
+                text=text,
+                ref_text=self.transcript if self.language == "en" else None,
+                lang_code=qwen,
+                temperature=0.72,
+                max_tokens=min(512, 60 + 2 * len(text)),
+            )
+        else:
+            settings = dict(
+                text=text, ref_text=self.transcript, lang_code=self.language
+            )
+        revision = REVISION if qwen else OMNI_REVISION
+        key = json.dumps([revision, self.digest, settings, seed], sort_keys=True)
         cache = LOCAL / "takes"
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         dest = cache / (sha256(key.encode()).hexdigest() + ".wav")
@@ -147,18 +154,16 @@ class Matthew:
         from mlx_audio.tts.utils import load_model
 
         if self.model is None:
-            weights = LOCAL / "qwen-base"
+            weights = LOCAL / ("qwen-base" if qwen else "omnivoice")
             if not (weights / "model.safetensors").is_file():
-                raise FileNotFoundError(
-                    "Run fewzen/lab/setup-matthew.sh to install the local voice model"
-                )
+                installer = "setup-matthew.sh" if qwen else "setup-omnivoice.sh"
+                raise FileNotFoundError(f"Run bash fewzen/lab/{installer}")
             self.model = load_model(str(weights))
-            if (
-                self.model.sample_rate != rate
-                or not self.model.speech_tokenizer.has_encoder
+            if self.model.sample_rate != rate or (
+                qwen and not self.model.speech_tokenizer.has_encoder
             ):
                 raise ValueError(
-                    "Use the 24 kHz Qwen3-TTS Base model with its reference encoder"
+                    "Check the 24 kHz Matthew voice model and reference encoder"
                 )
         mx.random.seed(seed)
         chunks = self.model.generate(
@@ -169,7 +174,9 @@ class Matthew:
         )
         if (
             not np.isfinite(wave).all()
-            or not rate // 4 <= len(wave) < (settings["max_tokens"] - 1) * rate / 12
+            or not rate // 4
+            <= len(wave)
+            < (settings.get("max_tokens", 721) - 1) * rate / 12
             or abs(wave).max() < 0.009
         ):
             raise ValueError(

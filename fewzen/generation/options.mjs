@@ -1,3 +1,5 @@
+import { defaults as performanceDefaults, poseLimits, styles, moods } from '../three/performance.mjs'
+import languages from '../lab/languages.json' with { type: 'json' }
 import { choices, emotions, cues, filmSettings, catalogue } from '../lab/film.mjs'
 const base = {
   portrait: 'business',
@@ -9,23 +11,38 @@ const base = {
 export const presets = Object.fromEntries(
   Object.entries({
     business: {},
+    '3d': { engine: '3d' },
     studio: { portrait: 'studio' },
     relaxed: { portrait: 'relaxed' },
     preview: { engine: 'live' },
-    spanish: { language: 'es' },
-    italian: { language: 'it' },
+    ...Object.fromEntries(
+      Object.entries(languages)
+        .filter(([id]) => id !== 'en')
+        .map(([language, { label }]) => [label.toLowerCase().replaceAll(' ', '-'), { language }]),
+    ),
     sales: { emotion: 'confidence' },
     welcome: { expression: 'smile' },
   }).map(([name, value]) => ['matthew-' + name, { ...base, ...value, version: 1 }]),
 )
 export const capabilities = {
   ...choices,
-  language: ['en', 'es', 'it'],
+  engine: [...choices.engine, '3d'],
+  quality3d: ['preview', 'standard', 'cinematic', '4k'],
+  performanceDefaults,
+  poseLimits,
+  style3d: Object.keys(styles),
+  emotion3d: moods,
+  maxLines3d: 2000,
+  maxText3d: 200000,
+  voice: [base.voice],
+  language: Object.keys(languages),
+  languageLabels: Object.fromEntries(Object.entries(languages).map(([code, { label }]) => [code, label])),
   emotion: emotions,
   cue: cues,
   expression: ['neutral', 'thinking', 'looking', 'smile'],
   mode: ['video', 'audio', 'script'],
-  camera: ['both', 'edited', 'fixed'],
+  camera: ['both', 'edited', 'fixed', 'cinematic'],
+  background: ['studio', 'transparent'],
   priority: ['normal', 'high', 'low'],
   pace: [0.8, 1.2],
   pause: [160, 2400],
@@ -34,7 +51,7 @@ export const capabilities = {
   resolution: '1080p',
   fps: 30,
   defaults: base,
-  requiresMatthew: ['es', 'it'],
+  requiresMatthew: Object.keys(languages),
   presets,
 }
 export function check(ok, message, status = 422) {
@@ -60,6 +77,7 @@ export function resolveJob(input) {
     'portrait',
     'mouth',
     'engine',
+    'performance',
     'avatar',
     'pronunciation',
     'source',
@@ -79,9 +97,12 @@ export function resolveJob(input) {
   keys(avatar, ['portrait', 'mouth', 'engine'])
   const v = typeof input.voice === 'string' ? { name: input.voice } : (input.voice ?? {})
   keys(v, ['name', 'language', 'pronunciation'])
-  const voice = v.name ?? preset.voice
-  const language = pick('language', v.language ?? input.language ?? preset.language)
-  check(language === 'en' || voice === 'matthew', 'Spanish and Italian require Matthew')
+  const voice = pick('voice', v.name ?? preset.voice)
+  const requested = v.language ?? input.language ?? preset.language
+  const language = pick(
+    'language',
+    typeof requested === 'string' && /^pt(?:[-_]br)?$/i.test(requested) ? 'pt-BR' : requested,
+  )
   const pronunciation = v.pronunciation ?? input.pronunciation ?? { Fewzen: 'Few-zen' }
   check(
     pronunciation &&
@@ -93,13 +114,54 @@ export function resolveJob(input) {
   )
   const title = input.title ?? 'Untitled film'
   check(str(title, 160), 'Check title')
+  const three = (avatar.engine ?? input.engine ?? preset.engine) === '3d'
+  let performance
+  if (input.performance !== undefined) {
+    check(three, 'Performance requires the 3D engine')
+    keys(input.performance, Object.keys(performanceDefaults))
+  }
+  if (three) {
+    performance = { ...performanceDefaults, ...input.performance }
+    keys(performance.pose, Object.keys(poseLimits))
+    for (const [key, value] of Object.entries(performance.pose)) {
+      const [low, high] = poseLimits[key]
+      check(
+        Number.isFinite(value) && value >= low && value <= high,
+        'Choose ' + key + ' from ' + low + ' to ' + high,
+      )
+    }
+    check(
+      Math.abs((performance.pose.headYaw ?? 0) - (performance.pose.bodyYaw ?? 0)) <= 30,
+      'Keep body and head yaw within 30 degrees of each other',
+    )
+    pick('style3d', performance.style)
+    pick('emotion3d', performance.emotion)
+    for (const k of ['intensity', 'headMovement', 'eyeContact']) {
+      const x = performance[k]
+      check(Number.isFinite(x) && x >= 0 && x <= 1, 'Use 0 to 1 for ' + k)
+    }
+    check(['natural', 'off'].includes(performance.gestures), 'Choose natural or off for gestures')
+    check(['adaptive', 'off'].includes(performance.blink), 'Choose adaptive or off for blink')
+    check(typeof performance.breathing === 'boolean', 'Use a boolean for breathing')
+    check(
+      Number.isInteger(performance.seed) && performance.seed >= 0 && performance.seed < 2 ** 32,
+      'Use an unsigned 32-bit performance seed',
+    )
+  }
   let script
   try {
     script = filmSettings(
       { title, language, pronunciation },
-      { ...avatar, voice },
+      { ...avatar, voice, ...(three ? { engine: 'detail' } : {}) },
       { ...preset, ...input, voice },
     )
+    if (three) {
+      script.engine = '3d'
+      check(
+        script.portrait === 'business' && script.mouth === 'restrained' && !input.room,
+        '3D uses the Business model, default mouth and studio background',
+      )
+    }
     if (input.source) script.source = catalogue(input.source)
   } catch (e) {
     check(false, e.message)
@@ -109,18 +171,30 @@ export function resolveJob(input) {
     'Supply exactly one of text, lines or brief',
   )
   if ('brief' in input) {
-    check(str(input.brief, 1200) && language === 'en', 'Use a short English brief')
+    check(str(input.brief, 1200), 'Use a short brief')
   } else {
     let lines = input.lines
     if ('text' in input) {
-      check(str(input.text, 6500), 'Supply spoken text')
+      check(str(input.text, three ? capabilities.maxText3d : 6500), 'Supply spoken text')
       lines = input.text
         .trim()
         .split(/\n+|(?<=[.!?])\s+/)
         .filter((s) => s.trim())
-        .map((line) => ({ line: line.trim() }))
+        .flatMap((s) => {
+          const parts = []
+          let rest = s.trim()
+          while (three && rest.length > 210) {
+            const cut = rest.slice(0, 211).search(/\s+\S*$/u)
+            check(cut > 0, 'A single word exceeds 210 characters')
+            parts.push({ line: rest.slice(0, cut).trim(), pause: 220 })
+            rest = rest.slice(cut).trimStart()
+          }
+          if (rest) parts.push({ line: rest })
+          return parts
+        })
     }
-    check(Array.isArray(lines) && lines.length >= 1 && lines.length <= 30, 'Use 1–30 lines')
+    const limit = three ? capabilities.maxLines3d : 30
+    check(Array.isArray(lines) && lines.length >= 1 && lines.length <= limit, 'Use 1–' + limit + ' lines')
     script.lines = lines.map((item, i) => {
       keys(item, ['line', 'cue', 'pace', 'pause', 'seed', 'emotion', 'expression', 'services'])
       const row = { cue: 'explain', pause: 650, pace: 1, services: [], ...item }
@@ -167,12 +241,39 @@ export function resolveJob(input) {
           : 'script',
     }
   }
-  keys(output, ['mode', 'camera', 'resolution', 'fps', 'audio', 'captions', 'review'])
+  keys(output, [
+    'mode',
+    'camera',
+    'background',
+    'followCamera',
+    'quality',
+    'resolution',
+    'fps',
+    'audio',
+    'captions',
+    'review',
+  ])
   const mode = pick('mode', input.mode ?? output.mode ?? 'video')
-  const camera = pick('camera', output.camera ?? 'both')
+  const camera = pick('camera', output.camera ?? (three ? 'edited' : 'both'))
+  check(three || camera !== 'cinematic', 'Cinematic camera requires 3D')
+  check(three || output.background === undefined, 'Background settings require 3D')
+  const background = three ? pick('background', output.background ?? 'studio') : undefined
   check(
-    (output.resolution ?? '1080p') === '1080p' && (output.fps ?? 30) === 30,
-    'Video supports 1080p at 30 fps',
+    output.followCamera === undefined ||
+      (camera === 'cinematic' && typeof output.followCamera === 'boolean'),
+    'Use boolean followCamera with the cinematic camera',
+  )
+  const followCamera = camera === 'cinematic' ? (output.followCamera ?? true) : undefined
+  check(
+    background !== 'transparent' || !output.review,
+    'Transparent MOV files require an alpha-aware player. Disable HTML review.',
+  )
+  check(three || output.quality === undefined, 'Quality profiles require 3D')
+  const quality = three ? pick('quality3d', output.quality ?? 'standard') : undefined
+  const resolution = quality === 'preview' ? '720p' : quality === '4k' ? '2160p' : '1080p'
+  check(
+    (output.resolution ?? resolution) === resolution && (output.fps ?? 30) === 30,
+    'This profile supports ' + resolution + ' at 30 fps',
   )
   for (const k of ['audio', 'review', 'captions'])
     if (k in output) check(typeof output[k] === 'boolean', 'Use boolean ' + k)
@@ -203,12 +304,21 @@ export function resolveJob(input) {
     version: preset.version,
     mode,
     camera,
+    background,
+    followCamera,
+    quality,
+    performance,
     room: input.room,
     at,
     priority: pick('priority', input.priority ?? 'normal'),
     reference: input.reference,
     audio: mode === 'audio' || output.audio !== false,
     captions: output.captions !== false,
-    review: mode === 'video' && camera === 'both' && output.review !== false && output.audio !== false,
+    review:
+      mode === 'video' &&
+      background !== 'transparent' &&
+      camera === 'both' &&
+      output.review !== false &&
+      output.audio !== false,
   }
 }

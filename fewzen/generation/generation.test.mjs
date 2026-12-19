@@ -4,9 +4,30 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-import { start } from './server.mjs'
+import { start, subnet } from './server.mjs'
 import { resolveJob } from './options.mjs'
 import { deliver, validateHook } from './events.mjs'
+
+test('new languages work with presets, briefs, nested voice and regional Portuguese', () => {
+  for (const [language, name] of Object.entries({
+    de: 'german',
+    fr: 'french',
+    nl: 'dutch',
+    pl: 'polish',
+    'pt-BR': 'brazilian-portuguese',
+    sv: 'swedish',
+  })) {
+    assert.equal(resolveJob({ language, brief: 'Explain meeting notes' }).script.language, language)
+    assert.equal(resolveJob({ text: 'Test', preset: 'matthew-' + name }).script.language, language)
+    assert.equal(
+      resolveJob({ lines: [{ line: 'Test' }], language: 'en', voice: { language } }).script.language,
+      language,
+    )
+  }
+  for (const language of ['pt', 'pt-br', 'pt_BR'])
+    assert.equal(resolveJob({ text: 'Olá', language }).script.language, 'pt-BR')
+  assert.throws(() => resolveJob({ language: 'xx', text: 'Test' }), /language/)
+})
 
 test('approved defaults, nested controls and script limits', () => {
   const { script } = resolveJob({ text: 'Hi there.\nWelcome.' })
@@ -67,7 +88,6 @@ test('local API persists jobs, validates batches, retries, serves only published
     await rm(home, { recursive: true, force: true })
   })
   const headers = {
-    Authorization: 'Bearer ' + (await readFile(join(home, 'api.key'), 'utf8')),
     'Content-Type': 'application/json',
   }
   async function api(path, data, status = 200, extra = {}) {
@@ -80,16 +100,23 @@ test('local API persists jobs, validates batches, retries, serves only published
     assert.equal(r.status, status, JSON.stringify(result))
     return result
   }
-  assert.equal((await fetch(svc.url + '/v1/queue')).status, 401)
+  assert.equal((await fetch(svc.url + '/v1/queue')).status, 200)
   await api('health', undefined, 403, { Origin: 'https://other.invalid' })
-  const session = await fetch(svc.url + '/session', {
-    method: 'POST',
-    headers: { Origin: svc.url, 'X-Fewzen': 'dashboard', 'Sec-Fetch-Site': 'same-origin' },
-  })
-  assert.equal(session.status, 200)
-  const cookie = session.headers.get('set-cookie').split(';')[0]
-  assert.equal((await fetch(svc.url + '/v1/queue', { headers: { cookie } })).status, 200)
+  await assert.rejects(readFile(join(home, 'api.key')), { code: 'ENOENT' })
+  assert.equal((await api('openapi.json')).components.securitySchemes, undefined)
+  assert.deepEqual(await api('voices'), ['matthew'])
+  assert.deepEqual((await api('capabilities')).voice, ['matthew'])
+  const schema = (await api('openapi.json')).components.schemas.Generation.properties.voice.oneOf
+  const languages = (await api('capabilities')).language
+  assert.deepEqual(languages, ['en', 'es', 'it', 'de', 'fr', 'nl', 'pl', 'pt-BR', 'sv'])
+  assert.deepEqual(schema[1].properties.language.enum, languages)
+  assert.deepEqual(schema[0].enum, ['matthew'])
+  assert.deepEqual(schema[1].properties.name.enum, ['matthew'])
   await api('queue/pause', {})
+  for (const voice of ['george', 'daniel', 'fable', 'lewis', 'bella']) {
+    await api('generations', { text: 'Test', mode: 'audio', voice }, 422)
+    await api('generations', { text: 'Test', mode: 'video', voice: { name: voice } }, 422)
+  }
   const item = { title: 'Demo', text: 'Hello.', mode: 'script' }
   await api('batches', { jobs: [item, { ...item, mouth: 'muse' }] }, 422)
   assert.equal((await api('queue')).jobs.length, 0)
@@ -124,7 +151,7 @@ test('local API persists jobs, validates batches, retries, serves only published
   }
   assert.equal(job.status, 'completed')
   assert.deepEqual(Object.keys(job.files), ['script', 'transcript', 'bundle'])
-  assert.equal((await fetch(svc.url + job.files.script)).status, 401)
+  assert.equal((await fetch(svc.url + job.files.script)).status, 200)
   const range = await fetch(svc.url + job.files.bundle, { headers: { ...headers, Range: 'bytes=0-1' } })
   assert.equal(range.status, 206)
   assert.equal(await range.text(), 'PK')
@@ -136,4 +163,115 @@ test('local API persists jobs, validates batches, retries, serves only published
   const events = await fetch(svc.url + '/v1/events', { headers })
   assert.equal(events.headers.get('content-type'), 'text/event-stream')
   await events.body.cancel()
+})
+
+test('LAN access is limited to the private interface and its local subnet', () => {
+  const lan = subnet('192.168.0.244', 24)
+  assert.equal(lan.check('192.168.0.35'), true)
+  assert.equal(lan.check('192.168.1.35'), false)
+  assert.equal(lan.check('203.0.113.5'), false)
+  assert.equal(subnet('10.0.1.1', 16).check('10.0.2.2'), false)
+  assert.equal(subnet('172.16.1.1', 26).check('172.16.1.128'), false)
+  assert.throws(() => subnet('0.0.0.0', 24))
+  assert.throws(() => subnet('203.0.113.10', 24))
+})
+
+test('3D scripts preserve words and scope extended limits to the long-form renderer', () => {
+  const text = 'Can the team prepare a quote today? '.repeat(420).trim()
+  const job = resolveJob({ preset: 'matthew-3d', text })
+  assert.equal(job.camera, 'edited')
+  assert.equal(job.quality, 'standard')
+  assert.equal(job.script.engine, '3d')
+  assert.equal(job.script.lines.length, 420)
+  assert.equal(job.script.lines.map((r) => r.line).join(' '), text)
+  assert.throws(() => resolveJob({ text }))
+  const long = 'An enquiry '.repeat(120).trim()
+  const parts = resolveJob({ avatar: { engine: '3d' }, text: long }).script.lines
+  assert.ok(parts.every((r) => r.line.length <= 210))
+  assert.equal(parts.map((r) => r.line).join(' '), long)
+  const base = { text: 'Hello', engine: '3d' }
+  assert.equal(resolveJob({ ...base, output: { quality: '4k', resolution: '2160p' } }).quality, '4k')
+  for (const override of [
+    { text: 'Hey. '.repeat(2001) },
+    { portrait: 'studio' },
+    { text: 'x'.repeat(211) },
+    { output: { quality: 'fast' } },
+    { output: { quality: 'preview', resolution: '1080p' } },
+  ])
+    assert.throws(() => resolveJob({ ...base, ...override }))
+  assert.throws(() => resolveJob({ text: 'Hello', output: { quality: 'preview' } }))
+})
+
+test('3D captions retain the measured start and end of each beat', async () => {
+  const { captionCues } = await import('./captions.mjs')
+  const line = 'Check the worktops before replacing the doors. '.repeat(4).trim()
+  const cues = captionCues([{ line, reply: 3595.91, end: 3605.12 }])
+  assert.equal(cues[0].reply, 3595.91)
+  assert.equal(cues.at(-1).end, 3605.12)
+  assert.equal(
+    cues
+      .map((c) => c.line)
+      .join(' ')
+      .replaceAll('\n', ' '),
+    line,
+  )
+  cues.forEach((c, i) => {
+    assert.ok(c.end > c.reply)
+    if (i) assert.equal(c.reply, cues[i - 1].end)
+    assert.ok(c.line.split('\n').length <= 2)
+  })
+})
+test('Matthew performance options validate without changing speech or non-3D defaults', () => {
+  const base = { text: 'How can we help?', preset: 'matthew-3d' }
+  const job = resolveJob({ ...base, performance: { emotion: 'empathy', seed: 0, breathing: false } })
+  assert.equal(job.performance.emotion, 'empathy')
+  assert.equal(job.performance.seed, 0)
+  assert.equal(job.performance.breathing, false)
+  assert.deepEqual(job.script, resolveJob(base).script)
+  assert.throws(() => resolveJob({ text: 'Hi', performance: {} }))
+  for (const performance of [
+    { intensity: -1 },
+    { style: 'unknown' },
+    { seed: 1.5 },
+    { breathing: 'no' },
+    { eyeContact: 2 },
+    { expression: 'happy' },
+    { emotion: 'unmapped' },
+  ])
+    assert.throws(() => resolveJob({ ...base, performance }))
+})
+
+test('3D cinematic tracking and transparent masters are independent options', () => {
+  const base = { preset: 'matthew-3d', text: 'Welcome to Fewzen.' }
+  const job = (output) => resolveJob({ ...base, output })
+  assert.equal(job({ camera: 'cinematic' }).followCamera, true)
+  assert.equal(job({}).background, 'studio')
+  assert.equal(
+    job({ camera: 'cinematic', followCamera: false, background: 'transparent' }).followCamera,
+    false,
+  )
+  assert.equal(job({ camera: 'both', background: 'transparent' }).review, false)
+  assert.throws(() => job({ camera: 'fixed', followCamera: true }))
+  assert.throws(() => job({ camera: 'cinematic', followCamera: 'false' }))
+  assert.throws(() => job({ background: 'transparent', review: true, camera: 'both' }))
+  assert.throws(() => resolveJob({ text: base.text, output: { camera: 'cinematic' } }))
+})
+
+test('independent 3D pose controls preserve the script and validate neck rotation', () => {
+  const job = (pose) => resolveJob({ preset: 'matthew-3d', text: 'Hello there.', performance: { pose } })
+  const pose = { bodyYaw: 25, headYaw: 11, headRoll: 3, headPitch: 2, x: -16, y: -2 }
+  assert.deepEqual(job(pose).performance.pose, pose)
+  assert.deepEqual(job(pose).script, job({}).script)
+  for (const bad of [
+    null,
+    [],
+    { bodyYaw: 31 },
+    { bodyYaw: 24, headYaw: -12 },
+    { x: 26 },
+    { headPitch: '2' },
+    { headRoll: NaN },
+    { y: 3 },
+    { unknown: 1 },
+  ])
+    assert.throws(() => job(bad))
 })

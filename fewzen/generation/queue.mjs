@@ -1,3 +1,4 @@
+import { renderPool } from './render-pool.mjs'
 import { validateHook, deliver } from './events.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
@@ -9,6 +10,7 @@ import { resolveJob, check } from './options.mjs'
 const rank = { high: 0, normal: 1, low: 2 }
 const order = (a, b) => rank[a.job.priority] - rank[b.job.priority] || a.order - b.order
 export function queue(root) {
+  const pool = renderPool()
   const db = new DatabaseSync(join(root, 'queue.db'))
   db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -57,6 +59,9 @@ export function queue(root) {
       status,
       stage,
       progress,
+      etaSeconds:
+        status === 'running' && j.etaAt ? Math.max(0, Math.ceil((j.etaAt - Date.now()) / 1000)) : undefined,
+      renderFps: status === 'running' ? j.renderFps : undefined,
       created,
       started,
       finished,
@@ -101,6 +106,12 @@ export function queue(root) {
             portrait === original.portrait &&
             engine === original.engine &&
             mouth === original.mouth &&
+            (engine !== '3d' ||
+              (job.quality === parent.job.quality &&
+                job.camera === parent.job.camera &&
+                job.followCamera === parent.job.followCamera &&
+                job.background === parent.job.background &&
+                JSON.stringify(job.performance) === JSON.stringify(parent.job.performance))) &&
             job.room === parent.job.room
           )
             job.reuseVideo = parent.id
@@ -184,6 +195,8 @@ export function queue(root) {
         started: Date.now(),
         attempts: j.attempts + 1,
         progress: 1,
+        etaAt: undefined,
+        renderFps: undefined,
       })
       save(j)
       const { PATH, HOME, TMPDIR, LANG, USER } = process.env
@@ -194,14 +207,30 @@ export function queue(root) {
         env: { PATH, HOME, TMPDIR, LANG, USER },
       })
       active = child
-      child.on('message', ({ stage, progress }) => {
-        if (j.status === 'running') {
-          Object.assign(j, { stage, progress })
-          save(j)
+      const control = new AbortController()
+      const report = ({ stage, progress, etaSeconds, renderFps }) => {
+        if (active !== child || j.status !== 'running' || stopping) return
+        Object.assign(j, {
+          stage,
+          progress,
+          renderFps,
+          etaAt: etaSeconds ? Date.now() + 1000 * etaSeconds : undefined,
+        })
+        save(j)
+      }
+      child.on('message', (message) => {
+        if (!message.render3d) return report(message)
+        const reply = (error) => {
+          if (child.connected) child.send({ error }, () => {})
         }
+        pool.run(folder, j.job, report, control.signal).then(
+          () => reply(),
+          (e) => reply(e.stack),
+        )
       })
       child.on('error', (e) => console.error(e.message))
       child.on('close', (code) => {
+        control.abort()
         active = null
         for (const ext of ['part', 'bgr', 'npy']) {
           const { portrait, engine } = j.job.script
@@ -309,6 +338,7 @@ export function queue(root) {
     close(done = () => {}) {
       onClose = done
       stopping = true
+      void pool.close()
       clearInterval(timer)
       if (active) kill(active, 'SIGTERM')
       else {

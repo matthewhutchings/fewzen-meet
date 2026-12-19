@@ -1,5 +1,6 @@
+import { captionCues } from './captions.mjs'
 import { spawn, execFileSync } from 'node:child_process'
-import { copyFile, readFile, writeFile, rename, stat, rm } from 'node:fs/promises'
+import { readdir, copyFile, readFile, writeFile, rename, stat, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { review } from '../lab/film_review.mjs'
 import { draftScript } from '../lab/film.mjs'
@@ -53,6 +54,17 @@ function stamp(t) {
   const n = Math.round(t * 1000)
   return new Date(n).toISOString().slice(11, 23)
 }
+function requestRender() {
+  return new Promise((resolve, reject) => {
+    process.channel.ref()
+    process.once('message', ({ error }) => {
+      process.channel.unref()
+      if (error) reject(Error(error))
+      else resolve()
+    })
+    process.send({ render3d: true })
+  })
+}
 async function produce(job) {
   const files = { script: 'script.json', transcript: 'script.txt' }
   update('Preparing script', 2)
@@ -61,7 +73,7 @@ async function produce(job) {
     if (job.brief) {
       const source =
         script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
-      const draft = await draftScript(source, job.brief)
+      const draft = await draftScript(source, job.brief, fetch, script.language)
       script = resolveJob({
         ...script,
         source: draft.source,
@@ -70,7 +82,7 @@ async function produce(job) {
         preset: job.preset,
       }).script
     }
-    await save('script.json', JSON.stringify(script, null, 2) + '\n')
+    await save('script.json', JSON.stringify({ ...script, performance: job.performance }, null, 2) + '\n')
     await save('script.txt', script.lines.map((r) => r.line).join('\n\n') + '\n')
   })
   const { portrait, engine, mouth } = await read('script.json')
@@ -106,7 +118,7 @@ async function produce(job) {
     if (job.captions) {
       for (const ext of ['vtt', 'srt']) {
         const time = (t) => (ext === 'vtt' ? stamp(t) : stamp(t).replace('.', ','))
-        const blocks = timing.map(({ reply, end, line }, i) =>
+        const blocks = (engine === '3d' ? captionCues(timing) : timing).map(({ reply, end, line }, i) =>
           [
             i + 1,
             time(reply) + ' --> ' + time(end),
@@ -121,36 +133,55 @@ async function produce(job) {
   if (job.mode === 'video') {
     update('Animating', 20)
     const room = job.room ? ['--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')] : []
+    const ext = job.background === 'transparent' ? '.mov' : '.mp4'
+    const film = 'film' + ext,
+      presenter = 'presenter' + ext
     await stage('video', async () => {
-      if (!(await reuse(job.reuseVideo, ['presenter.mp4', 'film.mp4'])))
-        await run(join(local, 'env/bin/python'), [
-          '-u',
-          'fewzen/lab/film.py',
-          dir,
-          '--portrait',
-          portrait,
-          '--engine',
-          engine,
-          '--mouth',
-          mouth,
-          ...room,
-        ])
-      for (const name of ['presenter.mp4', 'film.mp4']) {
+      const videos =
+        engine !== '3d' || job.camera === 'both'
+          ? [presenter, film]
+          : [job.camera === 'fixed' ? presenter : film]
+      if (!(await reuse(job.reuseVideo, videos))) {
+        if (engine === '3d') await requestRender()
+        else
+          await run(join(local, 'env/bin/python'), [
+            '-u',
+            'fewzen/lab/film.py',
+            dir,
+            '--portrait',
+            portrait,
+            '--engine',
+            engine,
+            '--mouth',
+            mouth,
+            ...room,
+          ])
+      }
+      const width = job.quality === 'preview' ? 1280 : job.quality === '4k' ? 3840 : 1920
+      for (const name of videos) {
         const streams = JSON.parse(
           execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path(name)]),
         ).streams
         if (
           !streams.some((s) => s.codec_type === 'audio') ||
           !streams.some(
-            (s) => s.width === 1920 && s.height === 1080 && Math.abs(Number(s.duration) - duration) < 0.5,
+            (s) =>
+              (ext !== '.mov' || s.pix_fmt?.startsWith('yuva')) &&
+              s.width === width &&
+              s.height === (width * 9) / 16 &&
+              Math.abs(Number(s.duration) - duration) < 0.5,
           )
         )
           throw Error('Incomplete video')
       }
     })
+    if (engine === '3d') {
+      for (const file of await readdir(dir))
+        if (/^\.video-[0-9a-f]{20}$/.test(file)) await rm(path(file), { recursive: true, force: true })
+    }
     update('Creating preview', 94)
-    if (job.camera !== 'fixed') files.video = 'film.mp4'
-    if (job.camera !== 'edited') files.presenter = 'presenter.mp4'
+    if (job.camera !== 'fixed') files.video = film
+    if (['fixed', 'both'].includes(job.camera)) files.presenter = presenter
     if (job.review) {
       files.review = 'review.html'
       await review(path(files.review), [{ folder: dir, portrait }])
@@ -174,8 +205,16 @@ async function produce(job) {
   update('Packing files', 97)
   for (const name of Object.values(files)) if (!(await stat(path(name))).size) throw Error('Empty ' + name)
   await rm(path('download.zip'), { force: true })
-  await run('/usr/bin/zip', ['-q', '-j', path('download.zip'), ...Object.values(files).map(path)])
+  await run('/usr/bin/zip', [
+    '-q',
+    '-j',
+    '-n',
+    '.mp4:.mov:.jpg:.m4a',
+    path('download.zip'),
+    ...Object.values(files).map(path),
+  ])
   files.bundle = 'download.zip'
+  if (engine === '3d') await rm(path('.speech'), { force: true, recursive: true })
   await save('result.json', JSON.stringify({ files, duration }))
 }
 try {

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en-GB">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Fewzen • Motion lab</title>
+  <script type="importmap">
+    { "imports": { "three": "/three.module.js" } }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #eeeee5;
+      --sub: #a9bbb2;
+      --edge: #33463e;
+      --mint: #bef1cb;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0d1815;
+      color: var(--ink);
+      font: 14px/1.5 system-ui;
+    }
+    main {
+      max-width: 1540px;
+      margin: auto;
+      padding: 0 4vw 48px;
+    }
+    header,
+    nav,
+    .row,
+    .transport {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .row,
+    header {
+      justify-content: space-between;
+    }
+    header {
+      height: 70px;
+      border-bottom: 1px solid var(--edge);
+    }
+    b {
+      font-size: 26px;
+      letter-spacing: -1.4px;
+    }
+    b span,
+    .accent {
+      color: var(--mint);
+    }
+    small,
+    label {
+      color: var(--sub);
+      font-size: 13px;
+    }
+    h1 {
+      font: normal clamp(32px, 3.5vw, 55px)/1.1 Georgia;
+      letter-spacing: -0.04em;
+      margin: 25px 0;
+    }
+    button,
+    select {
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      background: #182822;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      padding: 9px 13px;
+      max-width: 100%;
+    }
+    button:hover {
+      border-color: var(--mint);
+    }
+    button[aria-pressed='true'],
+    #play {
+      background: var(--mint);
+      color: #11251d;
+    }
+    .frames {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin: 14px 0;
+    }
+    figure {
+      margin: 0;
+      position: relative;
+      border-radius: 13px;
+      overflow: hidden;
+      background: #172620;
+    }
+    canvas,
+    video {
+      width: 100%;
+      aspect-ratio: 16/9;
+      display: block;
+      object-fit: cover;
+    }
+    figcaption {
+      position: absolute;
+      top: 13px;
+      left: 13px;
+      border-radius: 20px;
+      background: #091712ce;
+      padding: 5px 12px;
+      font-size: 12px;
+    }
+    .transport {
+      padding: 16px 0;
+      border-bottom: 1px solid var(--edge);
+    }
+    input {
+      accent-color: var(--mint);
+      cursor: pointer;
+      vertical-align: middle;
+    }
+    #seek {
+      flex: 1;
+      min-width: 100px;
+    }
+    #play {
+      min-width: 102px;
+      font-weight: 600;
+    }
+    #caption {
+      font: 23px/1.35 Georgia;
+      text-align: center;
+      margin: 21px 0;
+      min-height: 33px;
+    }
+    #stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin: 24px 0 10px;
+    }
+    #stats div {
+      background: #15251f;
+      padding: 15px 19px;
+      border-radius: 10px;
+    }
+    output {
+      display: block;
+      font-variant-numeric: tabular-nums;
+      font-size: 23px;
+      margin-top: 6px;
+    }
+    .single {
+      grid-template-columns: 1fr;
+      max-width: 1060px;
+      margin: 14px auto;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #turn {
+      width: 140px;
+    }
+    #clock {
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 760px) {
+      .frames {
+        grid-template-columns: 1fr;
+      }
+      #stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      .row {
+        gap: 12px;
+      }
+      header {
+        height: auto;
+        padding: 12px 0;
+      }
+      #take {
+        width: 100%;
+      }
+    }
+    #say {
+      display: flex;
+      gap: 10px;
+      margin: 18px 0 12px;
+    }
+    #words {
+      flex: 1;
+      min-width: 0;
+      padding: 11px 13px;
+      font: inherit;
+      background: #101e19;
+      color: inherit;
+      border: 1px solid var(--edge);
+      border-radius: 9px;
+      cursor: text;
+    }
+  </style>
+  <main>
+    <header>
+      <b>fewzen<span>.</span></b
+      ><small>Local motion lab &nbsp; / &nbsp; Matthew</small
+      ><button id="save">Export animated GLB ↓</button>
+    </header>
+    <div class="row">
+      <h1>Face &amp; voice comparison</h1>
+      <select id="take" aria-label="Recording"></select>
+    </div>
+    <div class="row">
+      <nav>
+        <button id="compare" aria-pressed="true">Side by side</button
+        ><button id="alone" aria-pressed="false">3D only</button
+        ><button id="clay" aria-pressed="false">Inspect mesh</button>
+        <button id="muscles" aria-pressed="false">Muscles</button>
+        <button id="inspectHair" aria-pressed="false">Inspect hair</button>
+        <label>Hair <select id="hairQuality"><option value="live">Live</option><option value="cinematic">Cinematic</option></select></label>
+        <button id="hq" aria-pressed="false" title="Render at 2560 × 1440">HQ</button>
+      </nav>
+      <label>Orbit <input id="orbit" type="range" min="-180" max="180" value="0" /><span id="azimuth">0°</span></label>
+      <label
+        >Head angle <input id="turn" type="range" min="-50" max="50" value="0" /><span id="angle"
+          >0°</span
+        ></label
+      >
+      <nav>
+        <button id="idle">Listen</button><button id="think">Think</button><button id="smile">Smile</button><button id="blink">Blink</button>
+      </nav>
+    </div>
+    <div class="frames" id="frames">
+      <figure id="reference">
+        <video id="film" muted playsinline preload="auto"></video>
+        <figcaption>01 &nbsp; Fixed camera</figcaption>
+      </figure>
+      <figure>
+        <canvas id="view"></canvas>
+        <figcaption id="modelLabel">02 &nbsp; Matthew in 3D</figcaption>
+      </figure>
+    </div>
+    <div class="transport">
+      <button id="play">▶ Play</button><button id="reset">Restart</button
+      ><input type="range" id="seek" min="0" max="1" step=".001" value="0" aria-label="Position" /><span
+        id="clock"
+      ></span
+      ><button id="test">Run benchmark</button>
+    </div>
+    <div id="caption" aria-live="polite">Loading the model…</div>
+    <form id="say">
+      <input
+        aria-label="Live English speech"
+        required
+        maxlength="210"
+        id="words"
+        value="Hello, welcome to Fewzen."
+        placeholder="Type a short line in English"
+      /><button id="live">Speak live</button>
+    </form>
+    <div id="stats">
+      <div><small>3D frame rate</small><output id="fps">—</output></div>
+      <div><small>95th percentile interval</small><output id="p95">—</output></div>
+      <div><small>Frames over 33.3 ms</small><output id="slow">—</output></div>
+      <div><small>Current phoneme</small><output id="phone">—</output></div>
+    </div>
+    <small id="note"
+      >Both views follow one Matthew recording. Timing is measured during local playback.</small
+    >
+  </main>
+  <script type="module" src="./lab.mjs"></script>
+</html>

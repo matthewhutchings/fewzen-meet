@@ -2,27 +2,145 @@
 
 From the repository root, run `./Fewzen.command --generation` and open [Generation studio](http://127.0.0.1:8791/). Keep the process running. Stop with Ctrl+C. Start it again to resume interrupted work. Set `FEWZEN_GENERATION_PORT` to change the port.
 
-This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Audio and video use the two existing [film environments](../lab/README.md). Script-only jobs using supplied lines require no models. English briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
+This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Audio and video use the two existing [film environments](../lab/README.md). Script-only jobs using supplied lines require no models. Briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
 
 ## Dashboard
 
 Paste spoken text, give a brief or import a saved film script such as `.fewzen-avatar/matthew/homepage.json`. The JSON editor represents the complete request. Add `"mode": "audio"` to a saved script for a voice preview. A full render is the default. Use **Edit copy** to change a submitted request. The original job stays intact.
 
-The default preset is Matthew, Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. Single-camera selections filter delivery files. The current renderer still produces both cuts internally. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. Single-camera selections filter delivery files. Detail and Live produce both cuts internally. The 3D engine renders only the requested views. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+
+## Long-form 3D
+
+Use **Matthew 3D** in the dashboard or send `"engine":"3d"`. The default preset for other requests is unchanged. Install the [3D lab](../three/README.md) on the renderer Mac. It uses Chrome with Metal and WebCodecs hardware H.264, FFmpeg and the local Business model. Clients only need HTTP access to the queue.
+
+```sh
+curl -sS http://127.0.0.1:8791/v1/generations -H 'Content-Type: application/json' \
+  -d '{"preset":"matthew-3d","title":"Walkthrough","text":"Hello, I am Matthew. Welcome to Fewzen.","output":{"quality":"standard","camera":"edited"}}'
+```
+
+| output.quality | Output at 30 fps | Hair and shadows |
+|---|---|---|
+| preview | 1280 × 720 | Live |
+| standard (default) | 1920 × 1080 | Live |
+| cinematic | 1920 × 1080 | Cinematic |
+| 4k | 3840 × 2160 | Cinematic |
+
+The 3D model uses the Business portrait, its own mouth rig and built-in studio room. Keep the default mouth setting and omit uploaded rooms. Use `output.camera` of `edited` (subtle framing changes, default), `fixed`, `cinematic` or `both`. Both renders the edited and fixed passes. For 3D, omit `output.resolution` or supply the resolution matching the quality profile.
+
+### Camera movement and transparency
+
+```json
+{
+  "preset": "matthew-3d",
+  "text": "Welcome to Fewzen.",
+  "output": {
+    "camera": "cinematic",
+    "followCamera": true,
+    "background": "transparent",
+    "quality": "cinematic"
+  }
+}
+```
+
+The cinematic camera arcs around Matthew and gently moves closer. Only this camera accepts `followCamera`. It defaults to true. Set it to false to keep his original eyeline and natural gestures as the lens moves. Quality controls rendering detail independently.
+
+Any 3D camera can use `background` set to `studio` (default MP4) or `transparent` (ProRes 4444 MOV with alpha). Transparent output requires a Mac with the VideoToolbox ProRes encoder and an alpha-aware editor. Allow extra disk space for the master and cached segments. Omit HTML review or set it to false.
+
+Use `text` for automatic sentence and word splitting up to 200,000 characters and 2,000 resulting beats. Use `lines` to set exact pace, pauses, gestures and seeds within the 210-character per-beat limit. The request size limit of 512 KiB still applies, including batches. Long scripts should be supplied directly. Briefs rely on the existing short-script writer.
+
+Poll `GET /v1/generations/{id}` for `progress`, `stage`, and, during rendering, `renderFps` and `etaSeconds`. ETA estimates outstanding animation work after the first new segment. Audio synthesis and packaging are separate stages. Download `files.video` or `files.bundle` when completed. Caption files estimate cue boundaries within each measured speech beat.
+
+To stop work, POST to `/v1/generations/{id}/cancel`. After cancellation or failure, POST to `/v1/generations/{id}/retry` to reuse the same job's audio lines and verified 30-second video segments. Running jobs requeue on server restart. A fresh submission gets its own checkpoints. Successful stages release intermediate video data and successful jobs release speech checkpoints. The queue holds the 3D model for up to five idle minutes.
+
+### Body and head position
+
+Set `performance.pose` for a 3D take. The presenter preset turns the shoulders left while keeping the face forward and leaves space for graphics on the left.
+
+```json
+{
+  "preset": "matthew-3d",
+  "text": "Welcome to Fewzen.",
+  "performance": {
+    "pose": {"bodyYaw": -24, "headYaw": 0, "bodyPitch": 2, "bodyRoll": -2, "headRoll": -2, "x": 15}
+  }
+}
+```
+
+All fields default to zero. Both turns are measured from straight ahead. The pose stays constant under the speech gestures and camera tracking. Disable tracking for a fixed interview eyeline. The moving camera changes the apparent position slightly. Check headroom at the closest point of the shot.
+
+| Field | Range | Positive direction |
+| --- | --- | --- |
+| bodyYaw, headYaw | ±30°, ±25° | Right on screen, with at most 30° between turns |
+| bodyPitch, headPitch | ±5°, ±8° | Lean forward, chin down |
+| bodyRoll, headRoll | ±5°, ±8° | Clockwise |
+| x, y | −25 to 25%, −8 to 2% | Right and up as percentages of the fixed frame |
+
+### 3D performance
+
+In **Voice, appearance & delivery**, select **Matthew 3D** and choose a delivery style and emotion. For example, send this JSON to `POST /v1/generations`.
+
+```json
+{
+  "preset": "matthew-3d",
+  "performance": {
+    "style": "conversational",
+    "emotion": "automatic",
+    "intensity": 0.72,
+    "gestures": "natural",
+    "headMovement": 0.78,
+    "eyeContact": 0.84,
+    "blink": "adaptive",
+    "breathing": true,
+    "seed": 42
+  },
+  "lines": [
+    {"line":"How does your team handle a new enquiry?", "cue":"question"},
+    {"line":"We can start with one small change.", "cue":"assure"}
+  ]
+}
+```
+
+All performance fields are optional. The example shows their defaults. Choose `style` from professional, conversational, sales, educational, friendly, serious or energetic. Automatic emotion uses non-neutral line emotions, expression cues, punctuation and delivery style. To direct the entire take, set `emotion` to neutral, confidence, curiosity, concern, amusement, enthusiasm, reassurance, thoughtfulness, seriousness, surprise or empathy. Explicit line expressions and spoken emphasis can still move the face. These settings affect visible performance only. They preserve Matthew's voice recording, phoneme timings and speech pace.
+
+Use values between 0 and 1 for intensity, headMovement and eyeContact. Eye contact adjusts the extent of glances. Set gestures or blink to `off`, or breathing to false, to suppress automatic movement in that area. The unsigned 32-bit motion seed controls variations in posture, gaze and blinking independently of the voice seed. Find these choices in `GET /v1/capabilities` under style3d, emotion3d and performanceDefaults. A saved 3D script includes its performance settings.
+
+## Languages
+
+Set `language` at the top level or in `voice`. The nested setting wins. Send translated `text` or `lines` for exact wording. Use `brief` to have local Ollama draft in the requested language. Check the draft and preview audio before rendering video.
+
+| Language | Code | Preset |
+|---|---|---|
+| English | `en` | `matthew-business` |
+| Spanish | `es` | `matthew-spanish` |
+| Italian | `it` | `matthew-italian` |
+| German | `de` | `matthew-german` |
+| French | `fr` | `matthew-french` |
+| Dutch | `nl` | `matthew-dutch` |
+| Polish | `pl` | `matthew-polish` |
+| Brazilian Portuguese | `pt-BR` | `matthew-brazilian-portuguese` |
+| Swedish | `sv` | `matthew-swedish` |
+
+```json
+{"mode":"audio","language":"pt-BR","text":"A gente pode remarcar a reunião para sexta-feira?"}
+```
+
+The API normalises `pt`, `pt-br` and `pt_BR` to `pt-BR`. Brazilian Portuguese uses a Brazilian phoneme guide and Qwen’s general Portuguese voice setting. Accent can vary. Dutch, Polish and Swedish use the same Matthew reference with OmniVoice. Install those additional local weights once with `bash fewzen/lab/setup-omnivoice.sh` after setting up the film audio environment. The remaining languages use `bash fewzen/lab/setup-matthew.sh`. Scripts and captions retain the requested text.
 
 ## Calling the service
 
-The service binds to IPv4 loopback only. Use on a trusted, single-user Mac. The browser obtains a same-origin session automatically. Local processes can also emulate the dashboard handshake, so this is not a security boundary against other users of the Mac. Do not expose it through a public proxy. The API key, scripts, worker logs, output files and SQLite queue stay in the ignored `.fewzen-avatar/generation/` directory. Files persist until manually removed. Allow space for both MP4s, temporary frames and the ZIP.
+The dashboard, API and files require no credentials. By default the service listens on 127.0.0.1. To share on a trusted LAN, put the Mac's private IPv4 address in `.fewzen-avatar/generation/lan-address` and restart. Alternatively set `FEWZEN_GENERATION_LAN` for one launch. An empty value forces loopback only. The launcher prints the LAN URL when enabled. Update the address if DHCP changes it.
+
+Every device on the selected subnet (at most a /24) can read scripts, download files, submit renders with your voice and manage the queue. HTTP is unencrypted. Avoid shared networks, proxies and port forwarding. Browser requests must originate from the same address and port as the dashboard. Scripts, worker logs, output files and SQLite queue stay in the ignored `.fewzen-avatar/generation/` directory. Files persist until manually removed.
 
 ```sh
-base=http://127.0.0.1:8791
-key=$(cat .fewzen-avatar/generation/api.key)
-api() { curl --fail-with-body -sS -H "Authorization: Bearer $key" "$@"; }
+base=http://127.0.0.1:8791  # On another device use the LAN URL printed at startup.
+api() { curl --fail-with-body -sS "$@"; }
 job=$(api "$base/v1/generations" -H 'Content-Type: application/json' \
   --data '{"title":"Welcome","text":"Welcome to Fewzen.","mode":"video"}')
 id=$(printf '%s' "$job" | node -p 'JSON.parse(require("fs").readFileSync(0)).id')
 api "$base/v1/generations/$id"
-# Once completed, use the relative paths in files, with the same authentication.
+# Once completed, use the relative paths in files.
 api "$base/v1/files/$id/download.zip" -o "$id.zip"
 ```
 
@@ -44,7 +162,7 @@ For the same result when retrying a submission, send a unique `Idempotency-Key` 
 }
 ```
 
-Supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats of 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Spanish and Italian require Matthew and translated input. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Only 1080p30 video is currently available.
+Supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30. See the 3D profiles for additional resolutions.
 
 | Endpoint under /v1 | Purpose |
 |---|---|
@@ -66,6 +184,6 @@ One worker runs at a time. High priority runs first, then normal and low, oldest
 
 ## Optional notifications
 
-Set `FEWZEN_GENERATION_WEBHOOK` to one approved HTTPS endpoint and `FEWZEN_WEBHOOK_SECRET` to a separate random secret of at least 32 characters before launch. A job must supply the same exact URL in `webhook`. Without this configuration notifications are disabled. The receiver gets a JSON POST containing `event` (generation.completed, generation.failed or generation.cancelled) and `generation` (job summary including title, reference and relative file paths). No file bytes or API key are sent. Verify `X-Fewzen-Signature` against `sha256=` plus the hex HMAC-SHA256 of the raw body. Deduplicate by job ID, attempt and status. The service makes up to four delivery attempts. A remote receiver cannot download from loopback directly.
+Set `FEWZEN_GENERATION_WEBHOOK` to one approved HTTPS endpoint and `FEWZEN_WEBHOOK_SECRET` to a separate random secret of at least 32 characters before launch. A job must supply the same exact URL in `webhook`. Without this configuration notifications are disabled. The receiver gets a JSON POST containing `event` (generation.completed, generation.failed or generation.cancelled) and `generation` (job summary including title, reference and relative file paths). No file bytes are sent. Verify `X-Fewzen-Signature` against `sha256=` plus the hex HMAC-SHA256 of the raw body. Deduplicate by job ID, attempt and status. The service makes up to four delivery attempts. Downloads are limited to the configured local network.
 
 Run tests with `node --test fewzen/generation/generation.test.mjs fewzen/lab/film.test.mjs`.
