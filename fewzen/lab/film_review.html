@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fewzen · Film review</title>
+<style>
+:root{color-scheme:dark;--paper:#edf1eb;--soft:#a5b6ae;--pop:#baf1cb;--rule:#30423b}
+*{box-sizing:border-box}
+body{margin:0;background:#0e1614;color:var(--paper);font:15px/1.5 system-ui,-apple-system,sans-serif}
+main{width:min(100%,1530px);margin:auto;padding:24px 4vw 62px}
+header,nav,.row,footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.row,footer{justify-content:space-between}
+header{border-bottom:1px solid var(--rule);padding-bottom:17px}
+header b{font-size:27px;letter-spacing:-1.45px}
+i{color:var(--pop);font-style:normal}
+small{color:var(--soft);font-size:13px}
+h1{font:normal clamp(32px,3.4vw,56px)/1.04 Georgia,serif;letter-spacing:-.033em;margin:26px 0 23px}
+h2{font-size:17px;font-weight:550;margin:0}
+button,a{color:inherit;font:inherit;cursor:pointer}
+a{color:var(--pop);text-underline-offset:4px}
+button{padding:8px 15px;background:#15241f;border:1px solid var(--rule);border-radius:9px}
+button[aria-pressed=true]{background:var(--pop);color:#11271a;border-color:var(--pop)}
+button:hover,button:focus-visible{border-color:var(--pop)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26vw,406px);align-items:start;gap:30px}
+#watch{min-width:0}
+video{margin:0 0 15px;aspect-ratio:16/9;background:#080d0b;display:block;width:100%;border-radius:12px;object-fit:contain}
+#list{display:grid;gap:4px;margin-top:12px}
+#list button{display:grid;grid-template-columns:42px 1fr;text-align:left;background:none;padding:9px 6px;border:1px solid transparent;color:#c4d0c8;font-size:14px;line-height:1.42}
+#list small{grid-column:2;color:var(--soft);font-size:12px;margin-top:4px}
+#list time{font:12px/1.7 ui-monospace,monospace;color:var(--soft)}
+#list button[aria-current=true]{background:#21372e;color:#fff;border-color:#3a5a49}
+#list button[aria-current=true] time,#list button:hover time{color:var(--pop)}
+#list button:hover{border-color:#3a5a49}
+#source{border-top:1px solid var(--rule);margin-top:18px;padding-top:13px;min-height:92px}
+#source p{margin:4px 0 0;color:var(--soft);font-size:14px}
+footer{margin-top:26px;border-top:1px solid var(--rule);padding-top:18px}
+footer nav{gap:20px}
+[hidden]{display:none!important}
+@media(max-width:960px){.layout{grid-template-columns:1fr;gap:21px}#source{min-height:auto}header{padding-bottom:10px}h1{margin:21px 0}main{max-width:810px}}
+@media(max-width:590px){main{padding:15px}h1{font-size:32px}button{font-size:14px;padding:7px 11px}nav{gap:5px}footer nav{gap:12px}}
+</style>
+<main>
+<header><b>fewzen<i>.</i></b><nav id="takes" aria-label="Film"></nav><small>Private film review</small></header>
+<h1 id="title"></h1>
+<div class="layout">
+<section id="watch">
+<video id="player" controls preload="auto" playsinline></video>
+<div class="row">
+<nav id="cuts" aria-label="Camera edit"><button data-cut="film" aria-pressed="true">Edited</button><button data-cut="presenter" aria-pressed="false">Fixed camera</button></nav>
+<nav><button id="slow" aria-pressed="false">Half speed</button><a target="_blank" rel="noopener" id="save">Open MP4 ↗</a></nav>
+</div>
+<div id="source"><small id="version"></small><div id="facts"></div></div>
+</section>
+<aside><div class="row"><h2>Spoken script</h2><small>Click a line to play</small></div><div id="list"></div></aside>
+</div>
+<footer><small id="details"></small><nav><a target="_blank" rel="noopener" id="words">Transcript ↗</a><a target="_blank" rel="noopener" id="script">Script &amp; cues ↗</a><a target="_blank" rel="noopener" id="sound">Narration ↗</a></nav></footer>
+</main>
+<script>
+const films=/*TAKES*/
+const el=id=>document.getElementById(id),player=el('player')
+let take,cut='film',speed=1,selected=-1
+const path=file=>take.base ? take.base+'/'+file : file
+const titleCase=name=>name[0].toUpperCase()+name.slice(1)
+const stamp=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+function highlight(t){
+  const n=Math.max(0,take.lines.findLastIndex(row=>row.reply<=t+.04))
+  if(n===selected)return
+  selected=n
+  Array.from(el('list').children).forEach((b,i)=>b.setAttribute('aria-current',String(i===n)))
+  const sources=take.lines[n].refs
+  el('version').textContent=sources.length?'Fewzen service catalogue · version '+take.version:'Script'
+  el('facts').replaceChildren()
+  for(const s of sources.length?sources:['Spoken example or invitation.']){
+    const p=document.createElement('p')
+    p.textContent=s
+    el('facts').append(p)
+  }
+}
+function movie(t,play){
+  player.src=el('save').href=path(cut+'.mp4')
+  player.defaultPlaybackRate=player.playbackRate=speed
+  player.currentTime=t
+  for(const b of el('cuts').children)b.setAttribute('aria-pressed',String(b.dataset.cut===cut))
+  highlight(t)
+  if(play)player.play().catch(()=>{})
+}
+function openFilm(n){
+  take=films[n]
+  selected=-1
+  for(const [i,b] of Array.from(el('takes').children).entries())b.setAttribute('aria-pressed',String(i===n))
+  el('title').textContent=take.title
+  el('words').href=path('script.txt')
+  el('script').href=path('script.json')
+  el('sound').href=path('narration.wav')
+  el('list').replaceChildren()
+  const emotional=take.lines.some(row=>row.emotion && row.emotion!=='neutral')
+  const directed=take.lines.some(row=>row.expression && row.expression!=='neutral')
+  for(const row of take.lines){
+    const b=document.createElement('button'),time=document.createElement('time')
+    time.textContent=stamp(row.reply)
+    b.append(time,document.createTextNode(row.line))
+    if(emotional || directed){
+      const marker=document.createElement('small')
+      const labels=[]
+      if(emotional)labels.push(titleCase(row.emotion||'neutral'))
+      if(directed && row.expression && (!emotional || row.expression!=='neutral'))
+        labels.push(titleCase(row.expression)+' · '+row.end.toFixed(1)+'s')
+      marker.textContent=labels.join('  /  ')
+      b.append(marker)
+    }
+    b.onclick=()=>{player.currentTime=Math.max(0,row.reply-.035);player.play().catch(()=>{})}
+    el('list').append(b)
+  }
+  movie(0,false)
+}
+films.forEach((f,n)=>{
+  const b=document.createElement('button')
+  b.textContent=titleCase(f.portrait)
+  b.onclick=()=>{if(f!==take)openFilm(n)}
+  el('takes').append(b)
+})
+el('takes').hidden=films.length===1
+player.ontimeupdate=()=>highlight(player.currentTime)
+player.onloadedmetadata=()=>el('details').textContent=titleCase(take.portrait)+' · '+(take.voice==='matthew'?'Matthew · synthesised from your recording':titleCase(take.voice)+' synthetic voice')+(take.mouth?' · '+titleCase(take.mouth)+' mouth':'')+' · '+player.duration.toFixed(1)+'s · 1080p · 30 fps'
+for(const b of el('cuts').children)b.onclick=()=>{
+  if(cut===b.dataset.cut)return
+  cut=b.dataset.cut
+  movie(player.currentTime,!player.paused)
+}
+el('slow').onclick=()=>{
+  speed=speed===1?.5:1
+  player.playbackRate=player.defaultPlaybackRate=speed
+  el('slow').setAttribute('aria-pressed',String(speed===.5))
+}
+openFilm(0)
+</script>
+</html>

@@ -1,0 +1,136 @@
+import { capabilities as c } from './options.mjs'
+
+const text = { type: 'string' }
+const enumeration = (values) => ({ type: 'string', enum: values })
+const object = (properties) => ({ type: 'object', properties })
+const input = { $ref: '#/components/schemas/Generation' }
+const script = object({
+  title: text,
+  reference: text,
+  text,
+  brief: text,
+  preset: enumeration(Object.keys(c.presets)),
+  priority: enumeration(c.priority),
+  mode: enumeration(c.mode),
+  scheduledAt: { type: 'string', format: 'date-time' },
+  voice: {
+    oneOf: [
+      enumeration(c.voice),
+      object({
+        name: enumeration(c.voice),
+        language: enumeration(c.language),
+        pronunciation: { type: 'object' },
+      }),
+    ],
+  },
+  avatar: object({
+    portrait: enumeration(c.portrait),
+    engine: enumeration(c.engine),
+    mouth: enumeration(c.mouth),
+  }),
+  portrait: enumeration(c.portrait),
+  engine: enumeration(c.engine),
+  mouth: enumeration(c.mouth),
+  language: enumeration(c.language),
+  pronunciation: { type: 'object', additionalProperties: text },
+  source: { type: 'object' },
+  room: text,
+  webhook: { type: 'string', format: 'uri' },
+  lines: {
+    type: 'array',
+    minItems: 1,
+    maxItems: 30,
+    items: {
+      ...object({
+        line: { ...text, maxLength: 210 },
+        pace: { type: 'number', minimum: 0.8, maximum: 1.2 },
+        pause: { type: 'integer', minimum: 160, maximum: 2400 },
+        cue: enumeration(c.cue),
+        emotion: enumeration(c.emotion),
+        expression: enumeration(c.expression),
+        seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
+        services: { type: 'array', items: text },
+      }),
+      required: ['line'],
+    },
+  },
+  output: {
+    oneOf: [
+      object({
+        mode: enumeration(c.mode),
+        camera: enumeration(c.camera),
+        audio: { type: 'boolean' },
+        captions: { type: 'boolean' },
+        review: { type: 'boolean' },
+        resolution: enumeration(['1080p']),
+        fps: { type: 'integer', enum: [30] },
+      }),
+      {
+        type: 'array',
+        items: enumeration(['video', 'audio', 'transcript', 'script', 'review', 'captions']),
+      },
+    ],
+  },
+})
+const paths = {}
+function operation(method, path, summary, code = 200, schema) {
+  const parameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({
+    name,
+    in: 'path',
+    required: true,
+    schema: text,
+  }))
+  if (code === 202) parameters.push({ name: 'Idempotency-Key', in: 'header', schema: text })
+  const op = {
+    summary,
+    parameters,
+    responses: { [code]: { description: summary }, default: { description: 'JSON error' } },
+  }
+  if (schema) op.requestBody = { required: true, content: { 'application/json': { schema } } }
+  paths['/v1/' + path] ??= {}
+  paths['/v1/' + path][method] = op
+  return op
+}
+for (const name of ['queue', 'generations', 'presets', 'voices', 'avatars', 'capabilities', 'health'])
+  operation('get', name, 'Read ' + name)
+operation('get', 'events', 'Stream queue snapshots as server-sent events')
+operation('get', 'generations/{id}', 'Get status and file URLs')
+operation('get', 'generations/{id}/input', 'Get original input')
+operation('get', 'files/{id}/{name}', 'Read a published artifact')
+operation('post', 'generations', 'Submit one job', 202, input)
+operation('post', 'batches', 'Submit up to 50 jobs', 202, {
+  ...object({ jobs: { type: 'array', items: input, minItems: 1, maxItems: 50 } }),
+  required: ['jobs'],
+})
+operation(
+  'post',
+  'generations/{id}/regenerate',
+  'Create a new job with overrides',
+  202,
+  script,
+).requestBody.required = false
+for (const op of ['pause', 'resume', 'retry', 'promote', 'cancel'])
+  operation('post', 'generations/{id}/' + op, op + ' job')
+for (const op of ['pause', 'resume']) operation('post', 'queue/' + op, op + ' queue')
+const image = { schema: { type: 'string', format: 'binary' } }
+operation('post', 'assets', 'Upload a room image', 201).requestBody = {
+  required: true,
+  content: { 'image/jpeg': image, 'image/png': image },
+}
+export const spec = {
+  openapi: '3.0.3',
+  info: { title: 'Fewzen Generation', version: '1.0.0' },
+  security: [{ bearer: [] }],
+  components: {
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
+    schemas: {
+      Generation: {
+        ...script,
+        additionalProperties: false,
+        oneOf: ['text', 'brief', 'lines'].map((k) => ({ required: [k] })),
+        example: { title: 'Welcome', text: 'Welcome to Fewzen.' },
+      },
+    },
+  },
+  paths,
+}

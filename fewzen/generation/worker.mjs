@@ -1,0 +1,186 @@
+import { spawn, execFileSync } from 'node:child_process'
+import { copyFile, readFile, writeFile, rename, stat, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { review } from '../lab/film_review.mjs'
+import { draftScript } from '../lab/film.mjs'
+import { resolveJob } from './options.mjs'
+
+// Stop the entire isolated render group if the queue process disappears.
+if (process.send) process.on('disconnect', () => process.kill(-process.pid, 'SIGTERM')).channel.unref()
+const local = resolve('.fewzen-avatar')
+const dir = process.argv[2]
+const path = (name) => join(dir, name)
+const read = async (name) => JSON.parse(await readFile(path(name), 'utf8'))
+const update = (stage, progress) => process.send?.({ stage, progress })
+const save = async (name, data) => {
+  await writeFile(path(name + '.tmp'), data)
+  await rename(path(name + '.tmp'), path(name))
+}
+async function reuse(id, names) {
+  if (!id) return false
+  try {
+    for (const name of names) await copyFile(resolve(dir, '..', id, name), path(name))
+    return true
+  } catch (e) {
+    if (e.code === 'ENOENT') return false
+    throw e
+  }
+}
+async function stage(name, task) {
+  const marker = path('.' + name + '-done')
+  if (await stat(marker).catch(() => false)) return
+  await task()
+  await writeFile(marker, '')
+}
+async function run(bin, args) {
+  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  child.stdout.on('data', (chunk) => {
+    process.stdout.write(chunk)
+    const m = String(chunk).match(/(Face|line) (\d+)\/(\d+)/)
+    if (m)
+      update(
+        m[1] === 'Face' ? 'Animating' : 'Narrating',
+        Math.round(m[1] === 'Face' ? 20 + (60 * m[2]) / m[3] : 4 + (11 * m[2]) / m[3]),
+      )
+    if (String(chunk).includes('Rendered ')) update('Editing', 84)
+  })
+  await new Promise((ok, fail) => {
+    child.once('error', fail)
+    child.once('close', (code) => (code === 0 ? ok() : fail(Error('Stage failed with exit ' + code))))
+  })
+}
+function stamp(t) {
+  const n = Math.round(t * 1000)
+  return new Date(n).toISOString().slice(11, 23)
+}
+async function produce(job) {
+  const files = { script: 'script.json', transcript: 'script.txt' }
+  update('Preparing script', 2)
+  await stage('draft', async () => {
+    let script = job.script
+    if (job.brief) {
+      const source =
+        script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
+      const draft = await draftScript(source, job.brief)
+      script = resolveJob({
+        ...script,
+        source: draft.source,
+        title: script.title === 'Untitled film' ? draft.title : script.title,
+        lines: draft.lines,
+        preset: job.preset,
+      }).script
+    }
+    await save('script.json', JSON.stringify(script, null, 2) + '\n')
+    await save('script.txt', script.lines.map((r) => r.line).join('\n\n') + '\n')
+  })
+  const { portrait, engine, mouth } = await read('script.json')
+  let duration
+  if (job.mode !== 'script') {
+    update('Narrating', 4)
+    await stage('audio', async () => {
+      if (await reuse(job.reuseAudio, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
+        return
+      await run(join(local, 'lab/venv/bin/python'), [
+        '-u',
+        'fewzen/lab/film_voice.py',
+        path('script.json'),
+        dir,
+      ])
+    })
+    const timing = await read('timing.json')
+    duration = Number(
+      execFileSync('ffprobe', [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'csv=p=0',
+        path('narration.wav'),
+      ]),
+    )
+    if (!(duration > 0 && timing.length)) throw Error('Incomplete narration')
+    files.timing = 'timing.json'
+    if (job.audio)
+      Object.assign(files, { audio: 'narration.wav', aac: 'narration.m4a', voice: 'voice.wav' })
+    if (job.captions) {
+      for (const ext of ['vtt', 'srt']) {
+        const time = (t) => (ext === 'vtt' ? stamp(t) : stamp(t).replace('.', ','))
+        const blocks = timing.map(({ reply, end, line }, i) =>
+          [
+            i + 1,
+            time(reply) + ' --> ' + time(end),
+            line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+          ].join('\n'),
+        )
+        files[ext] = 'captions.' + ext
+        await save(files[ext], (ext === 'vtt' ? 'WEBVTT\n\n' : '') + blocks.join('\n\n') + '\n')
+      }
+    }
+  }
+  if (job.mode === 'video') {
+    update('Animating', 20)
+    const room = job.room ? ['--room', resolve(dir, '..', '..', 'assets', job.room + '.jpg')] : []
+    await stage('video', async () => {
+      if (!(await reuse(job.reuseVideo, ['presenter.mp4', 'film.mp4'])))
+        await run(join(local, 'env/bin/python'), [
+          '-u',
+          'fewzen/lab/film.py',
+          dir,
+          '--portrait',
+          portrait,
+          '--engine',
+          engine,
+          '--mouth',
+          mouth,
+          ...room,
+        ])
+      for (const name of ['presenter.mp4', 'film.mp4']) {
+        const streams = JSON.parse(
+          execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path(name)]),
+        ).streams
+        if (
+          !streams.some((s) => s.codec_type === 'audio') ||
+          !streams.some(
+            (s) => s.width === 1920 && s.height === 1080 && Math.abs(Number(s.duration) - duration) < 0.5,
+          )
+        )
+          throw Error('Incomplete video')
+      }
+    })
+    update('Creating preview', 94)
+    if (job.camera !== 'fixed') files.video = 'film.mp4'
+    if (job.camera !== 'edited') files.presenter = 'presenter.mp4'
+    if (job.review) {
+      files.review = 'review.html'
+      await review(path(files.review), [{ folder: dir, portrait }])
+    }
+    files.thumbnail = 'thumbnail.jpg'
+    await run('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-y',
+      '-ss',
+      '0.3',
+      '-i',
+      path(files.video ?? files.presenter),
+      '-frames:v',
+      '1',
+      '-q:v',
+      '3',
+      path(files.thumbnail),
+    ])
+  }
+  update('Packing files', 97)
+  for (const name of Object.values(files)) if (!(await stat(path(name))).size) throw Error('Empty ' + name)
+  await rm(path('download.zip'), { force: true })
+  await run('/usr/bin/zip', ['-q', '-j', path('download.zip'), ...Object.values(files).map(path)])
+  files.bundle = 'download.zip'
+  await save('result.json', JSON.stringify({ files, duration }))
+}
+try {
+  await produce(await read('job.json'))
+} catch (e) {
+  console.error(e)
+  process.exitCode = 1
+}

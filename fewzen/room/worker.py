@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -85,11 +86,62 @@ async def serve(room, link):
         await capture()
 
 
+async def join_google_meet(controller, page, url, name, passcode=None):
+    """Support guest fields labelled by accessible name as well as placeholder."""
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
+
+    await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    label = re.compile(r"\bname\b", re.I)
+    field = page.get_by_role("textbox", name=label).or_(
+        page.get_by_placeholder(label)
+    ).and_(page.locator("input:visible"))
+    blocked = page.get_by_text(re.compile(r"you (?:can['’]t|cannot) join this video call", re.I))
+    button = page.get_by_role(
+        "button", name=re.compile(r"^(ask to join|join now|join|request to join)$", re.I)
+    )
+    profile = os.environ.get("FEWZEN_PROFILE") == "1"
+    try:
+        choices = field.or_(blocked)
+        if profile:
+            choices = choices.or_(button).or_(page.locator('input[type="email"]:visible'))
+        await choices.first.wait_for(state="visible", timeout=30000)
+        if await blocked.first.is_visible():
+            emit("blocked")
+            raise RuntimeError("Google Meet refused guest access before any admission request.")
+        if profile:
+            if await field.first.is_visible() or not await button.first.is_visible():
+                emit("loginRequired")
+                raise RuntimeError("Saved Google login unavailable.")
+        else:
+            await field.fill(name, timeout=5000)
+    except PlaywrightTimeout as exc:
+        if profile:
+            emit("loginRequired")
+            raise RuntimeError("Could not confirm a signed-in Meet session.") from exc
+        raise RuntimeError(
+            "Meet did not show a guest name field. Check the link in a signed-out "
+            "browser and confirm the meeting allows guests."
+        ) from exc
+    await button.click(timeout=10000)
+    emit("clicked")
+    if not await controller._check_joined(page):
+        raise RuntimeError("Meet did not confirm the admission request.")
+    if not await page.get_by_role("button", name=re.compile("leave", re.I)).first.is_visible():
+        emit("waiting")
+    await controller._setup_active_speaker_observer(page)
+
+
 async def main():
     from joinly.container import SessionContainer
     from joinly.providers.browser import camera_feed
+    from joinly.providers.browser.platforms.google_meet import GoogleMeetBrowserPlatformController
     from joinly.settings import Settings, set_settings
     camera_feed._CAMERA_OVERRIDE_TEMPLATE = camera_script(camera_feed._CAMERA_OVERRIDE_TEMPLATE)
+    GoogleMeetBrowserPlatformController.join = join_google_meet
+    if os.environ.get("FEWZEN_PROFILE") == "1":
+        from account import lock_profile, use_profile
+        profile_lock = lock_profile()
+        use_profile()
     set_settings(Settings(name="Fewzen AI", language="en", stt="whisper", tts="kokoro"))
     link = sys.stdin.readline().strip()
     if not re.fullmatch(r"https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}", link):

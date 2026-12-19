@@ -2,6 +2,18 @@ import {randomUUID} from 'node:crypto'
 import {writeFileSync, renameSync} from 'node:fs'
 
 export function mcp(key, request=fetch) {
+  return transport(key,request,'fewzen-meet',['get_workspace_guide','list_workspaces','get_workspace','save_meeting'])
+}
+
+// Film production has its own read-only MCP transport. The meeting assistant
+// never gets access to the service catalogue or any new methods.
+export async function serviceLibrary(key, request=fetch) {
+  const api=transport(key,request,'fewzen-film',['get_workspace_guide','get_service_library'])
+  await api.start()
+  return api.call('get_service_library')
+}
+
+function transport(key,request,client,allowed) {
   let protocol='2025-06-18', seq=0
   async function rpc(method,params) {
     const id=++seq
@@ -19,12 +31,12 @@ export function mcp(key, request=fetch) {
   }
   return {
     async start(){
-      const init=await rpc('initialize',{protocolVersion:protocol,capabilities:{},clientInfo:{name:'fewzen-meet',version:'0.1.0'}})
+      const init=await rpc('initialize',{protocolVersion:protocol,capabilities:{},clientInfo:{name:client,version:'0.1.0'}})
       protocol=init.protocolVersion
       await this.call('get_workspace_guide')
     },
     async call(name,args={}){
-      if(!['get_workspace_guide','list_workspaces','get_workspace','save_meeting'].includes(name)) throw Error('Denied tool')
+      if(!allowed.includes(name)) throw Error('Denied tool')
       return (await rpc('tools/call',{name,arguments:args})).structuredContent
     }
   }

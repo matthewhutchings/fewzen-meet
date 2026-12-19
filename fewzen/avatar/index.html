@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fewzen · Voice &amp; portrait lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111617;color:#f7f6ef;font:15px/1.5 system-ui}
+main{max-width:1250px;margin:auto;padding:4vh 24px}
+header,nav,form,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}header{border-bottom:1px solid #343b3c;padding-bottom:18px}
+b{font-size:21px;letter-spacing:-1px}em{color:#a7edcc;font-style:normal}
+small,label{color:#b6c3bf}small{font-size:13px}
+h1{font:normal clamp(32px,4vw,46px) Georgia;margin:26px 0 16px}
+section{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(325px,1fr);align-items:start;gap:30px;margin-top:20px}
+button,input{border:1px solid #394443;background:#1b2223;color:inherit;border-radius:11px;font:inherit;padding:11px 15px}
+button{cursor:pointer}button:hover{border-color:#b0e3ce}button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],#mic{background:#aaedcb;color:#102c23}
+#mic.recording{background:#ffa898}nav button{flex:1;text-align:left;font-weight:600;min-width:138px}
+nav span{display:block;font-size:13px;opacity:.76;font-weight:400}
+figure{aspect-ratio:16/9;width:100%;margin:0;position:relative;border-radius:20px;overflow:hidden;background:#202929}
+video{width:100%;position:absolute;inset:0}#nodClip{opacity:0;transition:opacity .16s}
+figcaption{position:absolute;bottom:16px;left:16px;padding:6px 12px;background:#0c171bd9;border-radius:20px;font-size:13px}
+article{height:100%;display:flex;flex-direction:column;min-width:0;padding:8px 0;gap:14px}
+#log{flex:1 1 170px;overflow:auto;overflow-wrap:anywhere}
+p{margin:6px 0 17px;white-space:pre-wrap}strong{color:#a7edcc;font-size:13px}
+input[type=text]{flex:1;min-width:100px;width:100px}input[type=checkbox]{accent-color:#a7edcc}
+#status{color:#becbc7;font-size:14px}
+@media(max-width:945px){section{display:block}figure{margin:auto}main{padding:16px}nav button{min-width:110px;padding:8px}nav span{font-size:11px}#log{flex-basis:105px}}
+#talking{position:absolute;inset:0;width:100%}
+select{background:#192323;color:#eef4ef;padding:9px;border:1px solid #394443;border-radius:8px;font:inherit;max-width:100%}
+.settings{border-block:1px solid #343b3c;margin:22px 0;padding:18px 0;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.settings label{display:grid;gap:4px;flex:1;min-width:144px}
+#latency{min-width:195px;font-variant-numeric:tabular-nums}
+#script{min-width:200px}
+.test{margin:12px 0}
+h2{font:30px Georgia;margin:30px 0 12px}
+table{width:100%;border-collapse:collapse;margin:14px 0;text-align:left;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;border-bottom:1px solid #313a38}th{color:#a7edcc;font-size:13px}
+td button{min-width:175px;text-align:left}
+#bench{overflow:auto}
+@media(max-width:700px){.settings label{min-width:130px}.settings select{font-size:13px}}
+.workspace nav,.workspace figcaption,.workspace #audition,.workspace #script,.workspace #comparisons,.workspace .labNote{display:none}
+.workspace #prompts{display:flex;flex-wrap:wrap;gap:8px}
+#prompts button{font-size:14px;padding:8px 12px;text-align:left}
+.workspace #session{display:block;margin-top:18px}
+#session .metric{padding:12px 16px;background:#1b2223;border-radius:12px;flex:1 1 110px}
+#session .metric span{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+#session a{color:#a7edcc;font-weight:600}
+#session p{margin:12px 0}
+.workspace .test{justify-content:flex-end}
+.workspace .settings{margin-bottom:10px}
+</style>
+<main>
+<header><b>fewzen<em>.</em></b><small><em>●</em> Local rehearsal &nbsp; / &nbsp; CRM disconnected</small></header>
+<h1>Voice &amp; portrait lab</h1>
+<nav>
+<button data-mode="relaxed">Relaxed<span>Private practice</span></button>
+<button data-mode="business">Business<span>New clients</span></button>
+<button data-mode="studio">Studio<span>Existing clients</span></button>
+<button data-mode="orb">Orb<span>Speech indicator</span></button>
+</nav>
+<div id="prompts" hidden></div>
+<section>
+<figure><canvas width="960" height="540" style="width:100%" hidden></canvas><video id="idle" muted loop autoplay playsinline></video><video id="nodClip" muted playsinline preload="auto"></video><canvas id="talking" width="1024" height="576" hidden></canvas><figcaption>Fewzen AI · <span id="mode"></span></figcaption></figure>
+<article>
+<div class="bar"><b>Conversation</b><button id="reset">Clear</button></div>
+<div id="log" aria-live="polite"></div>
+<div id="status" role="status"></div>
+<div class="bar"><button id="mic">Start talking</button><button id="nod">Nod</button><label><input id="voice" type="checkbox" checked> Voice</label></div>
+<form><input type="text" aria-label="Question" placeholder="Or type a question…" maxlength="1500" required><button>Send</button></form>
+<small class="labNote">Microphone stops after 45 seconds. Switching cameras clears this conversation. Voice choices stay local.</small>
+</article>
+</section>
+<div id="session" hidden>
+<div class="bar" id="metrics"></div>
+<div class="bar"><p id="videoState" role="status"></p><a id="download" hidden>Save reply as MP4 ↓</a></div>
+<label id="early" hidden><input type="checkbox" checked> Look up tasks while I speak</label>
+<small id="waitTime"></small>
+<div></div>
+<small id="scope"></small>
+</div>
+<div class="settings">
+<label>Live voice<select id="speaker">
+<option value="fable">Fable · British</option><option value="daniel">Daniel · British</option><option value="george">George · British</option><option value="lewis">Lewis · British</option><option value="aiden">Aiden · Qwen streaming</option>
+</select></label>
+<label>Face movement<select id="motion"><!-- live --><option value="expressive">Speech + expression</option><option value="phonemes">Speech sounds only</option><option value="volume">Volume only</option></select></label>
+<label><span>Speed &nbsp; <em id="rateLabel">1.00×</em></span><input id="rate" type="range" min=".8" max="1.2" value="1" step=".05"></label>
+<small id="latency" aria-live="polite">Ready for a test line</small>
+</div>
+<div class="bar test"><input type="text" id="script" aria-label="Line to speak" maxlength="400" value="Could we move the meeting to Friday?"><button id="audition">Speak line</button><button id="stopAudio" disabled>Stop</button></div>
+<div id="comparisons">
+<small>Speak line reads your exact words. Send asks the local AI. Neural mode uses the sound of the voice to move the whole face. The other modes compare the older animations.</small>
+<details id="chuckleReview" hidden>
+<summary>Rehearse a chuckle</summary>
+<p><small>Stable speech on the left · Cued laugh on the right. Both use the same recorded chuckle. Watch the smile, eyes and jaw settle back to rest.</small></p>
+<video style="position:static" controls playsinline preload="none" src="/chuckle-review.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="chuckleSlow"> Half speed</label><a href="/chuckle-rehearsal.mp4" style="color:#a7edcc">Watch in widescreen</a><small>Sample audio by <a style="color:#a7edcc" target="_blank" rel="noreferrer" href="https://freesound.org/people/jodybruchon/sounds/459455/">jodybruchon · CC0</a></small></div>
+</details>
+<details id="stableReview" hidden>
+<summary>Compare lip stability and teeth</summary>
+<p><small>Restored on the left · Stable on the right. Watch the lip release on “both”, the teeth on “five” and the pause after “figures”.</small></p>
+<video style="position:static" controls playsinline loop preload="none" src="/stable-review.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="stableSlow"> Half speed</label><a href="/stable-rehearsal.mp4" style="color:#a7edcc">Watch in widescreen</a><a id="stableResults" hidden href="/evaluation" target="_blank" rel="noopener" style="color:#a7edcc">See measurements</a></div>
+</details>
+<details id="restoreReview" hidden>
+<summary>Compare lip detail during movement</summary>
+<a id="evaluation" hidden href="/evaluation" target="_blank" rel="noopener" style="color:#a7edcc">View local THEval measurements</a>
+<p><small>Adaptive is on the left and restored detail is on the right. Follow the lower lip through “both calls” and “figures”. Use normal speed to check for shimmer.</small></p>
+<video style="position:static" controls playsinline loop preload="none" src="/restore-review.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="restoreSlow"> Half speed</label><a href="/restore-rehearsal.mp4" style="color:#a7edcc">Watch all three in widescreen</a></div>
+</details>
+<details id="adaptiveReview" hidden>
+<summary>Blind test · Which mouth looks more natural?</summary>
+<p><small>Both sides use the same voice. Watch “both calls”, “final figures” and “thinking about that”. Rate each feature from 1 (artificial) to 5 (natural), or leave it blank. The order shuffles on reload.</small></p>
+<video style="position:static" controls playsinline loop preload="none" aria-label="Blind comparison of mouth movement"></video>
+<div class="bar"><label><input type="checkbox" id="adaptiveSlow"> Half speed</label><button type="button" id="revealMouth" aria-pressed="false">Reveal versions</button></div>
+<table><thead><tr><th>Mouth</th><th>Lips</th><th>Teeth</th><th>Tongue</th></tr></thead><tbody id="adaptiveRatings"></tbody></table>
+<small id="mouthSaved" role="status">Scores are saved on this Mac. Reveal the versions to see earlier scores.</small>
+</details>
+<details id="trainedReview" hidden>
+<summary>Compare the trained mouth with the original</summary>
+<p><small>Both sides use the live renderer with Fable. The original is on the left. The right uses the reference sheet. Watch the lower teeth and the tongue on “Thursday at three”.</small></p>
+<video style="position:static" controls playsinline loop preload="none" src="/trained-review.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="trainedSlow"> Half speed</label><small>Rate each feature from 1 (artificial) to 5 (natural). Leave unclear features unrated.</small></div>
+<table><thead><tr><th>Mouth</th><th>Lips</th><th>Teeth</th><th>Tongue</th></tr></thead><tbody id="trainedRatings"></tbody></table>
+</details>
+<details id="neural" hidden>
+<summary>Watch a recorded rehearsal</summary>
+<video style="position:static" controls playsinline preload="none" src="/demo.mp4"></video>
+<small>This recording plays separately from live practice.</small>
+</details>
+<details id="flashReview" hidden>
+<summary>Compare live animation with SoulX-FlashHead Pro</summary>
+<p><small>Both sides use the same photo and Fable recording. The left shows the live renderer. The right shows an offline Pro render. Watch how the lips close on “meeting” and how the teeth appear on “Friday”.</small></p>
+<video style="position:static" controls playsinline loop preload="none" src="/flashhead-comparison.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="flashSlow"> Half speed</label><small>Rate each feature from 1 (artificial) to 5 (natural). Leave unclear features unrated.</small></div>
+<table><thead><tr><th>Renderer</th><th>Lips</th><th>Teeth</th><th>Tongue</th></tr></thead><tbody id="flashRatings"></tbody></table>
+</details>
+<details id="review" hidden>
+<summary>Compare the mouths · same Fable recording</summary>
+<p><small>The earlier version is on the left. The new teeth and tongue are on the right. Listen for “think”, “Thursday”, “three” and “five”.</small></p>
+<video style="position:static" controls playsinline loop preload="none" src="/mouth-review.mp4"></video>
+<div class="bar"><label><input type="checkbox" id="slow"> Half speed</label><small>Rate what you can see from 1 (artificial) to 5 (natural). Leave anything unclear unrated.</small></div>
+<table><thead><tr><th>Version</th><th>Lips</th><th>Teeth</th><th>Tongue</th></tr></thead><tbody id="mouthRatings"></tbody></table>
+</details>
+<small role="status" id="saved"></small>
+<h2>Blind listening test</h2>
+<div class="bar"><select id="line" aria-label="Comparison line"></select><label><input id="blind" type="checkbox" checked> Hide voices and timings</label></div>
+<p><small>Rate naturalness from 1 (robotic) to 5 (conversational). Blind playback is audio only. Order shuffles on reload. Scores are saved on this Mac for each line and voice. Untick the box to see names and any previous ratings.</small></p>
+<div id="bench"><table><thead><tr><th>Recorded sample</th><th>Audio ready</th><th>Real-time factor</th><th>Word errors</th><th>Predicted quality</th><th>Your rating</th></tr></thead><tbody id="results"></tbody></table></div>
+<small id="qualityHint" hidden>UTMOS estimates audio quality on a 1–5 scale for this line. It can miss unnatural phrasing. Only your rating records what sounded conversational to you.</small>
+<div id="details" hidden><small>Three short lines per voice after warm-up. Median time to audible playback with enough buffered audio to avoid a gap. Excludes transcription, AI thinking and device output. Real-time factor is generation time divided by audio duration. Lower is faster. Whisper errors measure intelligibility only. Ryan failed on the first line.</small>
+<h2>Mouth shapes at predicted times</h2>
+<small>Business portrait, Kokoro Daniel. MediaPipe measured the inner lip gap as a percentage of mouth width at eight M, B or P sounds and nine open vowels. These are the same predicted times that drove the old animation. They can drift from the recording. This table cannot measure lip sync.</small>
+<table><thead><tr><th>Motion</th><th>Closed sounds</th><th>Open vowels</th></tr></thead><tbody id="mouthScores"></tbody></table></div>
+</div>
+</main>
+<script src="/orb.js"></script><script src="/motion.js"></script><script src="/player.js"></script>
+<!-- workspace -->
+<script>
+const $=s=>document.querySelector(s)
+const practice=window.workspaceLab
+const idle=$('#idle'),clip=$('#nodClip'),log=$('#log'),statusLine=$('#status'),mic=$('#mic'),voice=$('#voice'),input=$('form input')
+const orb=$('canvas'),pen=orb.getContext('2d')
+function draw(ms){
+  if(!orb.hidden){
+    const speaking=labPlayer.playing
+    fewzenFrame(pen,960,540,ms/900,speaking ? .55+.32*Math.sin(ms/80) : 0,
+      statusLine.textContent==='Thinking…'?'thinking':'')
+  }
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+let turns=[],recorder,timer,stopTime,nodding=false
+function status(s){statusLine.textContent=s}
+function message(who,text){
+  const title=document.createElement('strong'),p=document.createElement('p')
+  title.textContent=who
+  p.textContent=text
+  log.append(title,p)
+  log.scrollTop=log.scrollHeight
+}
+function reset(){
+  labPlayer.stop()
+  practice?.scene?.state('wait')
+  turns=[]
+  log.replaceChildren()
+  input.value=''
+  practice?.clear()
+  message('Fewzen AI',practice?'Ask about the tasks in this workspace. You can follow up by voice or text.':'What would you like to practise?')
+  status('Ready')
+}
+$('#reset').onclick=reset
+function finishNod(){nodding=false;clip.style.opacity=0}
+function nod(){
+  if(practice?.scene){practice.scene.state('nod');return}
+  if(!orb.hidden||nodding||clip.readyState<2)return
+  nodding=true
+  clip.currentTime=0
+  clip.play().then(()=>clip.style.opacity=1).catch(finishNod)
+}
+clip.onended=finishNod
+$('#nod').onclick=nod
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
+  reset()
+  for(const c of document.querySelectorAll('nav button'))c.setAttribute('aria-pressed',c===b)
+  clip.pause()
+  finishNod()
+  const mode=b.dataset.mode
+  labPlayer.prepare(mode)
+  $('#mode').textContent=b.firstChild.textContent
+  idle.pause()
+  orb.hidden=mode!=='orb'
+  idle.hidden=clip.hidden=$('#nod').disabled=!orb.hidden
+  if(!orb.hidden)return
+  if(practice?.scene){
+    idle.hidden=clip.hidden=true
+    return
+  }
+  idle.src=mode+'-idle.mp4'
+  clip.src=mode+'-nod.mp4'
+  idle.play().catch(e=>{if(e.name!=='AbortError')status('Clip unavailable. Check the rendered files.')})
+}
+const initial=[...document.querySelectorAll('nav button')].find(b=>b.dataset.mode===location.hash.slice(1))
+;(initial||$('nav button')).click()
+function busy(on){
+  for(const b of document.querySelectorAll('nav button,form button,#reset,form input,#mic,#prompts button'))b.disabled=on
+}
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',body,headers:practice?.headers})
+  const text=await r.text()
+  if(!r.ok)throw Error(text)
+  return text
+}
+voice.onchange=()=>{if(!voice.checked)labPlayer.stop()}
+async function ask(question,start=performance.now(),ticket){
+  labPlayer.prime()
+  if(!question.trim())return
+  labPlayer.stop()
+  busy(true)
+  input.value=''
+  message('You',question)
+  if(practice?.scene)practice.scene.state('think')
+  else nod()
+  status('Thinking…')
+  try{
+    const listening=Math.round(performance.now()-start)
+    practice?.begin(listening)
+    const result=await post('/ask',JSON.stringify({question,history:turns,ticket}))
+    const trace=practice?.reply(JSON.parse(result),start,listening)
+    const answer=trace?trace.text:result
+    turns=[...turns,'You: '+question,'Fewzen AI: '+answer].slice(-16)
+    message('Fewzen AI',answer)
+    status('Ready')
+    if(voice.checked)labPlayer.live(answer,start,trace)
+    else practice?.scene?.state('wait')
+  }catch(e){practice?.scene?.state('wait');practice?.clear();status(e.message)}finally{busy(false)}
+}
+$('form').onsubmit=e=>{e.preventDefault();ask(input.value)}
+mic.onclick=async()=>{
+  labPlayer.prime()
+  if(recorder?.state==='recording'){stopTime=performance.now();recorder.stop();mic.disabled=true;return}
+  labPlayer.stop()
+  busy(true)
+  let stream,release
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true})
+    const chunks=[]
+    let ticket
+    recorder=new MediaRecorder(stream)
+    recorder.ondataavailable=e=>chunks.push(e.data)
+    recorder.onstop=async()=>{
+      clearTimeout(timer)
+      release?.()
+      stream.getTracks().forEach(t=>t.stop())
+      mic.textContent='Start talking'
+      mic.className=''
+      mic.disabled=true
+      status('Transcribing locally…')
+      practice?.scene?.state('think')
+      const start=stopTime??performance.now()
+      try{await ask(await post('/listen',new Blob(chunks)),start,ticket)}
+      catch(e){practice?.scene?.state('wait');status(e.message)}finally{busy(false)}
+    }
+    stopTime=null
+    recorder.start()
+    practice?.scene?.state('listen')
+    if(practice?.scene)release=labPlayer.trackPauses(stream,()=>practice.scene.state('ack'))
+    ticket=practice?.prepare()
+    timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},45000)
+    mic.disabled=false
+    mic.textContent='Stop & send'
+    mic.className='recording'
+    status('Listening…')
+  }catch{
+    release?.()
+    stream?.getTracks().forEach(t=>t.stop())
+    busy(false)
+    status('Microphone unavailable. Allow access in Chrome or type below.')
+  }
+}
+</script>
+</html>

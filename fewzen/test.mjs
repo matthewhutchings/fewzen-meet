@@ -6,6 +6,13 @@ const sample={event:'user.message',speaker:'Alex',text:'Können Sie helfen?',tim
 const start=()=>{const s=session('demo',4);ingest(s,sample);return s}
 test('addressed questions use local inference only',async()=>{
  assert.ok(wake.test('Fewzen, hello'))
+ assert.ok(wake.test('Fusing, what is 2 plus 2?'))
+ assert.ok(wake.test('Matthew Hutchings Fuse and what is 2 + 2?'))
+ assert.ok(!wake.test('Check the fuse and wiring.'))
+ assert.ok(wake.test('Hey Fusen, can you hear me?'))
+ assert.ok(wake.test('Fusing what have we discussed?'))
+ assert.ok(!wake.test('We are fusing two components.'))
+ assert.ok(!wake.test('Fusing two components is difficult.'))
  assert.ok(!wake.test('Just checking the numbers'))
  const answer=await reply('hello',[],async(url,opts)=>{
    assert.equal(url,'http://127.0.0.1:11434/api/chat')
@@ -80,7 +87,7 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-test('simulated meeting hears question, speaks, saves live and closes',async t=>{
+test('simulated meeting joins silently, answers a question, saves live and closes',async t=>{
  const root=mkdtempSync(join(tmpdir(),'fewzen-demo-'))
  t.after(()=>rmSync(root,{recursive:true,force:true}))
  writeFileSync(join(root,'docker'),`#!/usr/bin/env node
@@ -88,13 +95,17 @@ test('simulated meeting hears question, speaks, saves live and closes',async t=>
  const emit=(event,extra={})=>console.log(JSON.stringify({event,...extra}))
  let n=0
  require('node:readline').createInterface({input:process.stdin}).on('line',s=>{
-  if(s.startsWith('https://meet.google.com/'))return emit('ready')
+  if(s.startsWith('https://meet.google.com/')){
+   emit('ready')
+   setTimeout(()=>emit('user.message',{text:'Fewzen, what is next?',start:n++}),150)
+   return
+  }
   const cmd=JSON.parse(s)
   if(cmd.type==='leave')process.exit(0)
   if(cmd.type==='say'){
    emit('voice.text',{start:n++,text:cmd.text})
    emit('spoken')
-   if(n===1)emit('user.message',{text:'Fewzen, what is next?',start:n++})
+
   }
  })`,{mode:0o700})
  const shim=join(root,'mock.mjs')
@@ -119,14 +130,41 @@ test('simulated meeting hears question, speaks, saves live and closes',async t=>
   log+=b
   if(b.includes('workspace number:'))child.stdin.write('1\n')
   if(b.includes('Meet link:'))child.stdin.write('https://meet.google.com/abc-defg-hij\n')
-  if(b.includes('Type JOIN:'))child.stdin.write('JOIN\n')
   if(b.includes('Fewzen saved'))child.stdin.write('leave\n')
  })
  child.stderr.on('data',b=>log+=b)
  const [code]=await once(child,'close')
  assert.equal(code,0,log)
+ assert.doesNotMatch(log,/Type JOIN/i)
  const [live,final]=readFileSync(join(root,'events'),'utf8').trim().split('\n').map(JSON.parse)
- assert.match(live.transcript,/Fewzen AI: Check delivery/)
+ assert.equal(live.transcript.split('\n').length,2)
+ assert.match(live.transcript.split('\n')[0],/Fewzen, what is next/)
+ assert.match(live.transcript.split('\n')[1],/Fewzen AI: Check delivery/)
  assert.match(final.summary,/Session closed/)
  assert.equal(live.id,final.id)
+})
+
+import {profileDirectory} from './chrome.mjs'
+test('Chrome uses only an unambiguous fewzen.com profile',()=>{
+  assert.equal(profileDirectory({Default:{name:'Personal'},'Profile 2':{name:'fewzen.com'}}),'Profile 2')
+  assert.throws(()=>profileDirectory({Default:{name:'Personal'}}))
+  assert.throws(()=>profileDirectory({Default:{name:'fewzen.com'},'Profile 3':{name:'fewzen.com'}}))
+})
+
+test('silent audio uses stable captions once and ignores bot speech',()=>{
+  const events=[]
+  let text='Matthew Hutchings\nFuse and what is 2 + 2?'
+  const context=vm.createContext({document:{querySelector:()=>({innerText:text})}})
+  vm.runInContext(readFileSync('fewzen/extension/captions.js','utf8'),context)
+  const captions=context.fewzenCaptions((type,s)=>{if(type==='caption')events.push(s)},()=>null)
+  captions.poll(100,false)
+  captions.poll(1100,false)
+  captions.poll(2200,false)
+  assert.equal(events.length,1)
+  assert.ok(wake.test(events[0]))
+  text+='\nFewzen AI: The answer is four.'
+  captions.poll(2300,true)
+  captions.poll(3300,false)
+  captions.poll(4500,false)
+  assert.equal(events.length,1)
 })

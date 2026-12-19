@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en-GB">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Fewzen · Generation studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f5f6ef;
+      --faint: #a2b3ab;
+      --line: #344640;
+      --green: #bbf4ce;
+      --card: #162420;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #0d1815;
+      color: var(--ink);
+      font: 14px/1.5 system-ui;
+      margin: 0;
+    }
+    main {
+      max-width: 1460px;
+      margin: auto;
+      padding: 0 4vw 80px;
+    }
+    header,
+    .row,
+    nav,
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header,
+    .row {
+      justify-content: space-between;
+    }
+    header {
+      height: 74px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand {
+      font-size: 27px;
+      letter-spacing: -1.7px;
+      font-weight: 650;
+    }
+    .brand span,
+    a,
+    #status {
+      color: var(--green);
+    }
+    #status:before {
+      content: '';
+      display: inline-block;
+      background: currentColor;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 8px;
+    }
+    h1 {
+      font: normal clamp(36px, 4vw, 55px)/1.12 Georgia;
+      letter-spacing: -0.035em;
+      margin: 34px 0;
+    }
+    h2 {
+      font-size: 18px;
+      letter-spacing: -0.02em;
+      font-weight: 550;
+      margin: 0;
+    }
+    h3 {
+      font-size: 16px;
+      font-weight: 550;
+      margin: 0 0 4px;
+      overflow-wrap: anywhere;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(340px, 0.87fr) minmax(410px, 1.5fr);
+      gap: 3vw;
+      align-items: start;
+    }
+    form,
+    article,
+    .empty {
+      background: var(--card);
+      border: 1px solid #293a34;
+      border-radius: 16px;
+      padding: 22px;
+    }
+    label {
+      display: block;
+      margin-top: 14px;
+      color: #c1d0c8;
+      font-size: 13px;
+    }
+    input,
+    select,
+    textarea,
+    button,
+    .button {
+      background: #101c18;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font: inherit;
+      padding: 10px 11px;
+      border-radius: 8px;
+    }
+    input,
+    select,
+    textarea {
+      width: 100%;
+      margin-top: 5px;
+      font-size: 14px;
+      min-width: 0;
+    }
+    textarea {
+      resize: vertical;
+      line-height: 1.55;
+      min-height: 130px;
+    }
+    ::placeholder {
+      color: #889990;
+    }
+    button,
+    .button,
+    summary {
+      cursor: pointer;
+    }
+    button,
+    .button {
+      padding: 7px 12px;
+      font-size: 13px;
+      text-decoration: none;
+    }
+    button:hover,
+    a:hover,
+    summary:hover,
+    :focus-visible {
+      border-color: var(--green);
+      color: var(--green);
+    }
+    .primary,
+    .primary:hover {
+      background: var(--green);
+      border-color: var(--green);
+      color: #10281a;
+      font-weight: 600;
+    }
+    #submit {
+      width: 100%;
+      padding: 12px;
+      font-size: 15px;
+      margin-top: 18px;
+    }
+    button:disabled {
+      opacity: 0.6;
+    }
+    .pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .pair > * {
+      min-width: 0;
+    }
+    details {
+      margin-top: 15px;
+    }
+    summary {
+      color: var(--faint);
+      font-size: 13px;
+    }
+    small,
+    .muted,
+    nav {
+      color: var(--faint);
+      font-size: 13px;
+    }
+    #queue {
+      min-width: 0;
+    }
+    #jobs {
+      display: grid;
+      gap: 13px;
+      margin-top: 16px;
+    }
+    #jobs article {
+      padding: 18px;
+    }
+    .top {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .info {
+      flex: 1;
+      min-width: 0;
+    }
+    img {
+      width: 128px;
+      aspect-ratio: 16/9;
+      object-fit: cover;
+      border-radius: 8px;
+      display: block;
+    }
+    .badge {
+      font-size: 12px;
+      background: #283b34;
+      padding: 4px 9px;
+      border-radius: 20px;
+      color: var(--green);
+      text-transform: capitalize;
+    }
+    #message,
+    .error,
+    .failed {
+      color: #ffb09d;
+      overflow-wrap: anywhere;
+    }
+    .actions {
+      margin-top: 16px;
+      gap: 8px;
+    }
+    .actions a:not(.button),
+    details a {
+      font-size: 13px;
+      margin-right: 13px;
+      display: inline-block;
+    }
+    progress {
+      width: 100%;
+      height: 7px;
+      accent-color: var(--green);
+      margin-top: 14px;
+    }
+    #source {
+      margin-top: 0;
+    }
+    #content.json {
+      font:
+        12px/1.5 ui-monospace,
+        monospace;
+      height: 320px;
+    }
+    .empty {
+      color: var(--faint);
+      padding: 50px 22px;
+      text-align: center;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 860px) {
+      .grid {
+        grid-template-columns: 1fr;
+        gap: 32px;
+      }
+      main {
+        max-width: 680px;
+      }
+    }
+    @media (max-width: 530px) {
+      .top {
+        flex-wrap: wrap;
+      }
+      .top img {
+        width: 100%;
+      }
+      .top > a {
+        width: 100%;
+      }
+      form {
+        padding: 16px;
+      }
+      .pair {
+        gap: 8px;
+      }
+      nav a {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="brand">fewzen<span>.</span></div>
+      <nav>
+        <a href="/v1/openapi.json" target="_blank">OpenAPI ↗</a
+        ><a href="/v1/capabilities" target="_blank">API options ↗</a><span id="status">Connecting</span>
+      </nav>
+    </header>
+    <h1>Generation studio</h1>
+    <div class="grid">
+      <form id="create">
+        <div class="row">
+          <h2>New generation</h2>
+          <button type="button" id="import">Import JSON</button
+          ><input hidden type="file" id="file" accept=".json" />
+        </div>
+        <section id="simple">
+          <label>Title<input id="title" placeholder="Untitled film" maxlength="160" /></label>
+          <div class="pair">
+            <label>Preset<select id="preset"></select></label
+            ><label
+              >Generate<select id="mode">
+                <option value="video">Full video</option>
+                <option value="audio">Audio only</option>
+                <option value="script">Script only</option>
+              </select></label
+            >
+          </div>
+        </section>
+        <label
+          >Input<select id="source">
+            <option value="text">Spoken text</option>
+            <option value="brief">AI brief · English</option>
+            <option value="json">Full request · JSON</option>
+          </select></label
+        >
+        <textarea
+          id="content"
+          aria-label="Script input"
+          required
+          placeholder="Write a sentence per line."
+        ></textarea>
+        <small id="hint">Up to 30 lines, 210 characters each.</small>
+        <section id="settings">
+          <details>
+            <summary>Voice, appearance &amp; delivery</summary>
+            <div class="pair">
+              <label>Voice<select id="voice"></select></label
+              ><label>Language<select id="language"></select></label>
+              <label>Portrait<select id="portrait"></select></label
+              ><label>Engine<select id="engine"></select></label>
+              <label>Mouth<select id="mouth"></select></label
+              ><label>Camera<select id="camera"></select></label>
+              <label>Priority<select id="priority"></select></label
+              ><label>Start after<input id="when" type="datetime-local" /></label>
+            </div>
+            <label
+              >Room image for edited video<input id="room" type="file" accept="image/jpeg,image/png"
+            /></label>
+          </details>
+        </section>
+        <div id="message" role="alert"></div>
+        <button class="primary" id="submit">Add to queue →</button>
+      </form>
+      <section id="queue">
+        <div class="row">
+          <div>
+            <h2>Generation queue</h2>
+            <small id="counts"></small>
+          </div>
+          <button id="pause">Pause queue</button>
+        </div>
+        <div id="jobs"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const el = (tag, text, cls) => {
+      const n = document.createElement(tag)
+      n.textContent = text ?? ''
+      if (cls) n.className = cls
+      return n
+    }
+    async function api(path, data) {
+      const file = data instanceof File
+      const req =
+        data === undefined
+          ? {}
+          : {
+              method: 'POST',
+              headers: { 'Content-Type': file ? data.type : 'application/json', 'X-Fewzen': 'dashboard' },
+              body: file ? data : JSON.stringify(data),
+            }
+      const r = await fetch(path, req)
+      const value = await r.json()
+      if (!r.ok) throw Error(value.error)
+      return value
+    }
+    function fail(e) {
+      $('message').textContent = e.message
+    }
+    const fields = ['voice', 'language', 'portrait', 'engine', 'mouth']
+    let caps,
+      paused,
+      last,
+      previous = 'text'
+    function preset() {
+      for (const k of fields) $(k).value = caps.presets[$('preset').value][k]
+    }
+    function request() {
+      const obj = {
+        preset: $('preset').value,
+        mode: $('mode').value,
+        priority: $('priority').value,
+        output: { camera: $('camera').value },
+      }
+      for (const k of fields) obj[k] = $(k).value
+      if ($('title').value.trim()) obj.title = $('title').value.trim()
+      if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
+      return obj
+    }
+    function change() {
+      const mode = $('source').value,
+        json = mode === 'json'
+      if (!json && previous === 'json') {
+        try {
+          const obj = JSON.parse($('content').value)
+          $('content').value = obj[mode] ?? obj.lines?.map((r) => r.line).join('\n') ?? ''
+        } catch {}
+      }
+      $('simple').hidden = $('settings').hidden = json
+      $('content').classList.toggle('json', json)
+      $('hint').textContent = json
+        ? 'Edit the entire request, including individual line cues.'
+        : mode === 'brief'
+          ? 'Uses the local service catalogue and Ollama.'
+          : 'Up to 30 lines, 210 characters each.'
+      $('content').placeholder =
+        mode === 'brief' ? 'Describe your audience and idea.' : 'Write a sentence per line.'
+      if (json && previous !== 'json') {
+        const obj = request(),
+          text = $('content').value.trim()
+        if (previous === 'brief') obj.brief = text
+        else
+          obj.lines = (text || 'Your first line.')
+            .split(/\n+/)
+            .map((line) => ({ line, cue: 'explain', pace: 1, pause: 650 }))
+        $('content').value = JSON.stringify(obj, null, 2)
+      }
+      previous = mode
+    }
+    function load(obj) {
+      $('source').value = 'json'
+      change()
+      $('content').value = JSON.stringify(obj, null, 2)
+      $('content').focus()
+    }
+    $('source').onchange = change
+    $('import').onclick = () => $('file').click()
+    $('file').onchange = async () => {
+      try {
+        load(JSON.parse(await $('file').files[0].text()))
+      } catch (e) {
+        fail(e)
+      }
+      $('file').value = ''
+    }
+    $('create').onsubmit = async (e) => {
+      e.preventDefault()
+      $('message').textContent = ''
+      $('submit').disabled = true
+      try {
+        const mode = $('source').value
+        const obj =
+          mode === 'json' ? JSON.parse($('content').value) : { ...request(), [mode]: $('content').value }
+        if (mode !== 'json' && $('room').files.length)
+          obj.room = (await api('/v1/assets', $('room').files[0])).id
+        await api('/v1/generations', obj)
+        $('content').value = ''
+        await refresh()
+      } catch (e) {
+        fail(e)
+      } finally {
+        $('submit').disabled = false
+      }
+    }
+    function link(url, text, cls) {
+      const a = el('a', text, cls)
+      a.href = url
+      a.target = '_blank'
+      a.rel = 'noopener'
+      return a
+    }
+    function card(j) {
+      const box = el('article'),
+        top = el('div', null, 'top'),
+        info = el('div', null, 'info'),
+        actions = el('div', null, 'actions')
+      if (j.files.thumbnail) {
+        const a = link(j.files.review || j.files.video || j.files.presenter)
+        const img = el('img')
+        img.alt = 'Preview'
+        img.src = j.files.thumbnail
+        a.append(img)
+        top.append(a)
+      }
+      const date = new Date(j.scheduledAt > Date.now() ? j.scheduledAt : j.created).toLocaleString(
+        'en-GB',
+        { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+      )
+      const meta = [j.mode, j.duration ? j.duration.toFixed(1) + 's' : j.priority, date].join(' · ')
+      info.append(el('h3', j.title), el('small', meta))
+      top.append(
+        info,
+        el(
+          'span',
+          j.position
+            ? 'Queued · ' + j.position
+            : j.status === 'running'
+              ? j.stage + ' ' + j.progress + '%'
+              : j.status,
+          'badge ' + j.status,
+        ),
+      )
+      box.append(top)
+      if (j.status === 'running') {
+        const bar = el('progress')
+        bar.max = 100
+        bar.value = j.progress
+        box.append(bar)
+      }
+      if (j.webhookStatus) box.append(el('small', 'Webhook · ' + j.webhookStatus))
+      if (j.error) box.append(el('p', j.error, 'error'))
+      function button(text, op) {
+        const b = el('button', text)
+        b.onclick = async () => {
+          try {
+            const path = '/v1/generations/' + j.id + '/' + op
+            if (op === 'input') return load(await api(path))
+            await api(path, {})
+            await refresh()
+          } catch (e) {
+            fail(e)
+          }
+        }
+        actions.append(b)
+      }
+      if (j.status === 'completed') {
+        const key = ['review', 'video', 'presenter', 'audio', 'script'].find((k) => j.files[k])
+        actions.append(
+          link(j.files[key], key === 'review' ? 'Review ↗' : 'Open ' + key + ' ↗', 'button primary'),
+          link(j.files.bundle, 'Download ZIP', 'button'),
+        )
+      }
+      if (j.status === 'queued') {
+        button('Move first', 'promote')
+        button('Pause', 'pause')
+      }
+      if (j.status === 'paused') button('Resume', 'resume')
+      if (['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
+      if (['running', 'queued', 'paused'].includes(j.status)) button('Cancel', 'cancel')
+      button('Edit copy', 'input')
+      box.append(actions)
+      if (j.files.bundle) {
+        const details = el('details')
+        details.append(el('summary', 'Individual files'))
+        for (const url of Object.values(j.files)) details.append(link(url, url.split('/').pop()))
+        box.append(details)
+      }
+      return box
+    }
+    async function refresh() {
+      const data = await api('/v1/queue')
+      $('status').textContent = 'Local worker online'
+      const state = JSON.stringify(data)
+      if (state === last) return
+      last = state
+      paused = data.paused
+      $('pause').textContent = paused ? 'Resume queue' : 'Pause queue'
+      $('counts').textContent = [
+        paused ? 'Queue paused' : data.running ? 'Rendering' : 'Ready',
+        data.waiting + ' waiting',
+        data.jobs.filter((j) => j.status === 'completed').length + ' complete',
+      ].join(' · ')
+      const rank = (j) =>
+        j.status === 'running' ? 0 : j.position || (['queued', 'paused'].includes(j.status) ? 1e8 : 1e9)
+      $('jobs').replaceChildren(...data.jobs.sort((a, b) => rank(a) - rank(b)).map(card))
+      if (!data.jobs.length) $('jobs').append(el('div', 'Your first generation will appear here.', 'empty'))
+    }
+    $('pause').onclick = async () => {
+      try {
+        await api('/v1/queue/' + (paused ? 'resume' : 'pause'), {})
+        await refresh()
+      } catch (e) {
+        fail(e)
+      }
+    }
+    async function boot() {
+      await api('/session', {})
+      caps = await api('/v1/capabilities')
+      for (const k of [...fields, 'camera', 'priority', 'preset']) {
+        for (const name of k === 'preset' ? Object.keys(caps.presets) : caps[k]) {
+          const title =
+            { en: 'English', it: 'Italian', es: 'Spanish' }[name] ||
+            name
+              .split('-')
+              .map((s) => s[0].toUpperCase() + s.slice(1))
+              .join(' ')
+          $(k).add(new Option(title, name))
+        }
+      }
+      $('preset').onchange = preset
+      preset()
+      await refresh()
+      setInterval(
+        () =>
+          refresh().catch(async () => {
+            $('status').textContent = 'Reconnecting'
+            try {
+              await api('/session', {})
+            } catch {}
+          }),
+        2000,
+      )
+    }
+    boot().catch(fail)
+  </script>
+</html>

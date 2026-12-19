@@ -1,0 +1,217 @@
+"""Private, reference-conditioned dialogue for scripted films on Apple Silicon."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+import numpy as np
+from voices import Kokoro, rate
+
+ROOT = Path(__file__).resolve().parents[2]
+LOCAL = ROOT / ".fewzen-avatar" / "matthew"
+DATA = ROOT / "matthew-ai-voice-training-upload"
+REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
+DEFAULT_SEED = 217
+
+
+def features(wave):
+    """Pitch-insensitive cepstral features on a 10 ms clock."""
+    from scipy.fft import dct
+    from scipy.signal import stft
+
+    freq, times, spec = stft(wave, fs=rate, nperseg=600, noverlap=360, nfft=1024)
+    # Smooth out individual harmonics with triangular filters on a mel scale.
+    edges = 700 * (np.geomspace(1 + 75 / 700, 1 + 8400 / 700, 42) - 1)
+    slopes = freq - edges[:, None]
+    bank = np.maximum(
+        0,
+        np.minimum(
+            slopes[:-2] / np.diff(edges)[:-1, None],
+            -slopes[2:] / np.diff(edges)[1:, None],
+        ),
+    )
+    energy = np.log(np.maximum(bank @ (abs(spec) ** 2), 1e-10))
+    cepstra = dct(energy, norm="ortho", axis=0)[:15].T
+    cepstra -= cepstra.mean(axis=0)
+    cepstra /= np.maximum(cepstra.std(axis=0), 1)
+    cepstra[:, 0] *= 1.5
+    return times, cepstra / np.maximum(
+        np.linalg.norm(cepstra, axis=1, keepdims=True), 1e-6
+    )
+
+
+def align(guide, phones, wave):
+    """Transfer phone boundaries from a same-text guide. Never stretch the audio."""
+    a, x = features(guide)
+    b, y = features(wave)
+    # Dynamic time warping with a mild preference for local, diagonal steps.
+    cost = 1 - x @ y.T + 0.55 * abs(a[:, None] / a[-1] - b / b[-1])
+    n, m = cost.shape
+    path = np.zeros((n, m), dtype=np.uint8)
+    acc = np.full((n + 1, m + 1), np.inf)
+    acc[0, 0] = 0
+    for k in range(n + m - 1):
+        i = np.arange(max(0, k - m + 1), min(n, k + 1))
+        j = k - i
+        choices = np.stack([acc[i, j], acc[i, j + 1] + 0.18, acc[i + 1, j] + 0.18])
+        path[i, j] = choices.argmin(axis=0)
+        acc[i + 1, j + 1] = cost[i, j] + choices.min(axis=0)
+    i, j = n - 1, m - 1
+    sums, counts = np.zeros(n), np.zeros(n)
+    while i >= 0 and j >= 0:
+        sums[i] += b[j]
+        counts[i] += 1
+        step = path[i, j]
+        i -= int(step != 2)
+        j -= int(step != 1)
+    # The final padded STFT frame can be up to one hop past the PCM end.
+    mapping = np.minimum(sums / counts, len(wave) / rate)
+    mapping[0], mapping[-1] = 0, len(wave) / rate
+    a[-1] = len(guide) / rate
+    ends = np.interp([end for _, end in phones], a, mapping)
+    ends[-1] = len(wave) / rate
+    return [[p, round(float(t), 5)] for (p, _), t in zip(phones, ends)]
+
+
+def reference(data):
+    name = "clips/matthew-013.wav"
+    manifest = data / "manifest.json"
+    if not manifest.is_file():
+        raise FileNotFoundError(
+            f"Matthew requires the approved local dataset at {data}. "
+            "Use --voice fable to render without it."
+        )
+    clips = json.loads(manifest.read_text())
+    matches = [c for c in clips if c["file"] == name]
+    if len(matches) != 1 or matches[0].get("speaker") != "Matthew Hutchings":
+        raise ValueError("Check the Matthew speaker and clip 013 in the voice manifest")
+    text = matches[0]["transcript"].strip()
+    audio = data / name
+    if (
+        not text
+        or not audio.is_file()
+        or not audio.resolve().is_relative_to(data.resolve())
+    ):
+        raise ValueError("Missing local reference audio or transcript for clip 013")
+    return audio, text
+
+
+class Matthew:
+    def __init__(self, language="en"):
+        self.language = language
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        self.path, self.transcript = reference(DATA)
+        self.digest = sha256(self.path.read_bytes()).hexdigest()
+        self.model = None
+        self.guide = None
+
+    def speak(self, text, voice, speed, seed=DEFAULT_SEED):
+        wave = self.say(text, speed, seed)
+        if self.guide is None:
+            self.guide = Kokoro()
+        template, phones = self.guide.speak(
+            text,
+            "fable",
+            speed,
+            lang="en-gb" if self.language == "en" else self.language,
+        )
+        return wave, align(template, phones, wave)
+
+    def take(self, text, seed=DEFAULT_SEED):
+        """Keep accepted sentence takes bit-identical across re-edits and renders."""
+        import soundfile as sf
+
+        settings = dict(
+            text=text,
+            ref_text=self.transcript if self.language == "en" else None,
+            lang_code={"en": "english", "es": "spanish", "it": "italian"}[
+                self.language
+            ],
+            temperature=0.72,
+            max_tokens=min(512, 60 + 2 * len(text)),
+        )
+        key = json.dumps([REVISION, self.digest, settings, seed], sort_keys=True)
+        cache = LOCAL / "takes"
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        dest = cache / (sha256(key.encode()).hexdigest() + ".wav")
+        if dest.exists():
+            wave, sr = sf.read(dest, dtype="float32")
+            if sr != rate or wave.ndim != 1:
+                raise ValueError(f"Invalid cached line in {dest}")
+            return wave
+
+        import mlx.core as mx
+        from mlx_audio.tts.utils import load_model
+
+        if self.model is None:
+            weights = LOCAL / "qwen-base"
+            if not (weights / "model.safetensors").is_file():
+                raise FileNotFoundError(
+                    "Run fewzen/lab/setup-matthew.sh to install the local voice model"
+                )
+            self.model = load_model(str(weights))
+            if (
+                self.model.sample_rate != rate
+                or not self.model.speech_tokenizer.has_encoder
+            ):
+                raise ValueError(
+                    "Use the 24 kHz Qwen3-TTS Base model with its reference encoder"
+                )
+        mx.random.seed(seed)
+        chunks = self.model.generate(
+            **settings, ref_audio=str(self.path), verbose=False
+        )
+        wave = np.concatenate(
+            [np.asarray(c.audio, dtype="f").reshape(-1) for c in chunks]
+        )
+        if (
+            not np.isfinite(wave).all()
+            or not rate // 4 <= len(wave) < (settings["max_tokens"] - 1) * rate / 12
+            or abs(wave).max() < 0.009
+        ):
+            raise ValueError(
+                "Empty or truncated Matthew take. Shorten the line or try another seed."
+            )
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            partial = Path(tmp) / "take.wav"
+            sf.write(partial, wave, rate, subtype="FLOAT")
+            os.replace(partial, dest)
+        return wave
+
+    def say(self, text, speed=1.0, seed=DEFAULT_SEED):
+        wave = self.take(text, seed)
+        if speed != 1.0:
+            wave = np.frombuffer(
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-f",
+                        "f32le",
+                        "-ar",
+                        str(rate),
+                        "-ac",
+                        "1",
+                        "-i",
+                        "-",
+                        "-af",
+                        f"atempo={speed}",
+                        "-f",
+                        "f32le",
+                        "-",
+                    ],
+                    input=wave.tobytes(),
+                    stdout=subprocess.PIPE,
+                    check=True,
+                ).stdout,
+                dtype="<f4",
+            )
+        active = np.flatnonzero(abs(wave) > 0.009)
+        if not len(active):
+            raise ValueError("Silent Matthew take")
+        return wave[max(0, int(active[0]) - 1080) : int(active[-1]) + 3000]

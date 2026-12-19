@@ -11,3 +11,5 @@ docker-compose.yml
 node_modules
 pytest_cache
 .env
+.fewzen-avatar/
+matthew-ai-voice-training-upload/

@@ -1,4 +1,6 @@
-export const wake=/\b(?:fewzen|few zen|fuse ?n|fuse zen|fuzion|fusion|fusen|fuz[e]?n)\b/i
+// Whisper sometimes transcribes a direct address as "Fusing". Limit
+// that ordinary verb to direct question and address contexts.
+export const wake=/\b(?:few[ -]?zen|fuse ?n|fuse zen|fuzion|fusion|fuz[e]?n)\b|\b(?:fu[sz]ing|fu[sz]e and)\b(?=\s*[,?!:.]|\s+(?:can|could|will|would|what|where|when|who|why|how|do|are|is|please|tell|give|summari[sz]e)\b)/i
 const endpoint='http://127.0.0.1:11434/api/'
 const model='qwen3:8b'
 export async function checkModel(){

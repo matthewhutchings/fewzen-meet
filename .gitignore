@@ -176,3 +176,10 @@ cython_debug/
 node_modules/
 .DS_Store
 *.local.*
+
+# Local portrait sources, weights and personal video
+/.fewzen-avatar/
+/matthew-ai-voice-training-upload/
+/AI Consultant Portrait in Modern Studio-3.png
+/Polished business headshot in modern office-1.png
+/Relaxed natural portrait in warm daylight-2.png

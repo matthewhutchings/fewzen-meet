@@ -1,0 +1,5 @@
+ece7ddb0999d0f12ffe8d7586b3618b8b6fa89269b5152288e4440d686409f69  .fewzen-avatar/lab/mos/utmos22_strong.onnx https://huggingface.co/TigreGotico/utmos-onnx/resolve/ff41b8f440cb12ecda18261f9ff7326d058275ce/utmos22_strong.onnx
+527702bfd2111adab8b4713d4f70d920a479b5816cbb373731e791f6e3bd47d5  .fewzen-avatar/lab/muse/config.json https://huggingface.co/mlx-community/MuseTalk-1.5-fp16/resolve/ad54104a0129121fe2ea67471250c0656c985284/config.json
+12d1e2f496bc91e4db8c989cffa8aa94b3d6a7098ab9d80ba92a1f38cce362f2  .fewzen-avatar/lab/muse/unet.safetensors https://huggingface.co/mlx-community/MuseTalk-1.5-fp16/resolve/ad54104a0129121fe2ea67471250c0656c985284/unet.safetensors
+2a7670782dbe0ab66c40833dfd431b193375f0bdfc7c2daf76f5bc4e59070f98  .fewzen-avatar/lab/muse/vae.safetensors https://huggingface.co/mlx-community/MuseTalk-1.5-fp16/resolve/ad54104a0129121fe2ea67471250c0656c985284/vae.safetensors
+c04baf7220bbc73393eeba74b6224398ce56caad60e4e0a0f4c28af3180836d3  .fewzen-avatar/lab/muse/whisper_encoder.safetensors https://huggingface.co/mlx-community/MuseTalk-1.5-fp16/resolve/ad54104a0129121fe2ea67471250c0656c985284/whisper_encoder.safetensors
