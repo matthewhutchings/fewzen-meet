@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { shots, catalogue, jpeg } from './scenes.mjs'
-import { spec } from './spec.mjs'
+import { spec, clientSpec } from './spec.mjs'
 import { guide, markdown } from './guide.mjs'
 import { chat } from './chat.mjs'
 import { cloudManager } from './cloud.mjs'
@@ -297,6 +297,7 @@ export async function start(home, port, address, cloud = null) {
         res.end(await markdown())
         return
       }
+      if (read && path === '/v1/guide/openapi.json') return send(clientSpec)
       if (read && (path === '/v1/guide' || path.startsWith('/v1/guide/'))) {
         const page = guide(path.slice('/v1/guide/'.length) || undefined)
         check(page, 'Unknown guide topic. See /v1/guide for available topics.', 404)

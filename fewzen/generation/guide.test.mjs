@@ -20,9 +20,20 @@ test('guide discovery is read-only and the workflow examples are accepted by Stu
   }
   const index = await read('/v1/guide')
   const { paths } = await read(index.links.openapi)
+  const full = await read('/v1/openapi.json')
+  for (const path of ['/v1/cloud/start', '/v1/cloud/stop', '/v1/queue/pause', '/v1/queue/resume']) {
+    assert.ok(full.paths[path].post)
+    assert.equal(paths[path], undefined)
+  }
+  assert.ok(paths['/v1/generations'].post)
+  assert.ok(paths['/v1/generations/{id}/cancel'].post)
   assert.deepEqual(paths['/v1/guide/{topic}'].get.parameters[0].schema.enum, index.topics.map(t => t.id))
   assert.equal(index.readOnly, true)
   const pages = await Promise.all(index.topics.map(t => read(t.path)))
+  assert.deepEqual(index.quickstart.request, pages.find(p => p.topic === 'audio').examples[0])
+  const manual = await (await fetch(service.url + index.links.manual)).text()
+  assert.doesNotMatch(JSON.stringify([index, pages, manual]),
+    /\/v1\/(?:cloud\/(?:start|stop)|queue\/(?:pause|resume))|\.fewzen-avatar|127\.0\.0\.1|192\.168\.|\.env\b|keepWarm/)
   assert.deepEqual(pages.map(p => p.topic), index.topics.map(t => t.id))
   for (const id of ['__proto__', 'constructor', 'bad', 'image/extra'])
     assert.equal((await fetch(service.url + '/v1/guide/' + id)).status, 404)

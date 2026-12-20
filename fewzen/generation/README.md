@@ -8,7 +8,7 @@ This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on m
 
 ## Connect an AI assistant
 
-For an HTTP client, start with `GET /v1/guide`. The response lists workflow IDs and links. Follow a topic such as [references](http://127.0.0.1:8791/v1/guide/references) or [scene-video](http://127.0.0.1:8791/v1/guide/scene-video) for examples and quality checks. Resolve paths against the same Studio origin. Use `GET /v1/openapi.json` for the HTTP schema.
+For an HTTP client, start with `GET /v1/guide`. The response lists workflow IDs and links. Follow a topic such as [references](http://127.0.0.1:8791/v1/guide/references) or [scene-video](http://127.0.0.1:8791/v1/guide/scene-video) for examples and quality checks. Resolve paths against the same Studio origin. Use `GET /v1/guide/openapi.json` for the client schema. The complete operator schema at `GET /v1/openapi.json` also documents platform controls.
 
 AI assistants and existing MCP integrations can use their HTTP client to read these endpoints. Fetch the index first, then follow only the links needed for the task. All guide endpoints are read-only and share Studio’s existing network and gateway access controls. The guide contains no job history or uploaded files.
 

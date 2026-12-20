@@ -179,20 +179,24 @@ paths['/v1/scenes'].get.responses[200].content = jsonContent({
 operation('get', 'scenes/{key}.jpg', 'Preview a registered shot').responses[200].content = {
   'image/jpeg': { schema: { type: 'string', format: 'binary' } },
 }
-operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content = {
+operation('get', 'guide.md', 'Read the Studio API user guide').responses[200].content = {
   'text/plain': { schema: text },
 }
+operation('get', 'guide/openapi.json', 'Read the API schema for Studio clients').responses[200].content =
+  jsonContent({ type: 'object' })
+const guideExample = object({ method: text, endpoint: text, body: { type: 'object' },
+  poll: text, files: { type: 'array', items: text } })
 const guideFields = { version: text, readOnly: flag, rules: { type: 'array', items: text }, links: { type: 'object', additionalProperties: text } }
 operation('get', 'guide', 'Discover Studio workflows and request examples').responses[200].content =
   jsonContent(object({ ...guideFields, name: text,
+    quickstart: object({ request: guideExample, steps: { type: 'array', items: text } }),
     topics: { type: 'array', items: object({ id: enumeration(topicNames), title: text, path: text }) } }))
 const topicGuide = operation('get', 'guide/{topic}', 'Get task-specific guidance and request examples')
 topicGuide.parameters[0].schema = enumeration(topicNames)
 topicGuide.responses[200].content = jsonContent(object({
   ...guideFields, topic: enumeration(topicNames), title: text, tips: { type: 'array', items: text },
   options: { type: 'object' }, upload: { type: 'object' }, states: { type: 'array', items: text },
-  examples: { type: 'array', items: object({ method: text, endpoint: text, body: { type: 'object' },
-    poll: text, files: { type: 'array', items: text } }) },
+  examples: { type: 'array', items: guideExample },
 }))
 operation('get', 'cloud', 'Read RunPod queue worker availability')
 operation('get', 'media', 'List uploaded production media')
@@ -526,4 +530,11 @@ export const spec = {
     },
   },
   paths,
+}
+
+// Keep platform controls in the complete operator schema only.
+export const clientSpec = {
+  ...spec,
+  paths: Object.fromEntries(Object.entries(paths).filter(([path]) =>
+    !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/'))),
 }

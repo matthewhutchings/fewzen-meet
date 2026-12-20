@@ -6,15 +6,15 @@ import { productionCapabilities } from './production.mjs'
 export const markdown = () => readFile(new URL('./AI-GUIDE.md', import.meta.url), 'utf8')
 export const guideVersion = '1.0.0'
 const links = {
-  index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/openapi.json',
+  index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/guide/openapi.json',
   capabilities: '/v1/capabilities', health: '/v1/health', queue: '/v1/queue', cloud: '/v1/cloud',
 }
 const rules = [
-  'Read only until the user requests a job. Examples are templates. Never execute them during discovery.',
-  'Use prompt for stills or silent scenes and text or lines for speech. Plain presenter video defaults to RunPod. Set worker to local for Mac-only jobs.',
-  'Only Ming Tuned narrates. Images, custom photo references and silent clips run on the Mac.',
-  'A cloud job can use an active paid GPU and transfer audio and avatar assets. Confirm permission and budget before cloud use. Never start a GPU just to read the guide.',
-  'Use a fresh Idempotency-Key for a new submission. Retry a timeout with the same key and unchanged body. Verify completed files before reporting success.',
+  'Use the supplied API origin for all relative paths. Send your Bearer token in the Authorization header when required.',
+  'Use prompt for stills or silent scenes and text or lines for speech. Plain presenter video defaults to RunPod. Set worker to local for local-only jobs.',
+  'Only Ming Tuned narrates. Images, custom photo references and silent clips use local processing.',
+  'Cloud video can incur charges and transfer audio and avatar imagery. Choose a processing option authorised for your content.',
+  'For each new generation send Content-Type application/json and a fresh Idempotency-Key. Retry a timeout with the same key and unchanged body. Verify completed files before reporting success.',
 ]
 const generation = '/v1/generations'
 const example = (body, files, endpoint = generation) => ({
@@ -32,7 +32,7 @@ const topics = {
   script: {
     title: 'Prepare a script without rendering',
     tips: ['Keep one idea per spoken beat. Read it aloud and shorten awkward sentences.',
-      'Use text for approved wording. Use brief only for drafting with local Ollama and the configured catalogue. Review factual claims.'],
+      'Use text for approved wording. Use brief to request a draft. Review factual claims.'],
     examples: [example({ worker: 'local', mode: 'script', text: audio.text }, ['script', 'transcript'])],
   },
   audio: {
@@ -66,7 +66,7 @@ const topics = {
     tips: ['Replace the placeholder with a completed gen_ ID that has files.image or files.still, or a media_ ID from the upload response.',
       'Use referenceImage for one photo. Omit subject. The separate reference field labels the job.',
       'A still uses the selected image instead of the default portraits. A video uses it as the opening frame. Match aspect ratios to avoid centre cropping.',
-      'Upload only an authorised photo. It stays in the Mac media library and is accessible to Studio users.'],
+      'Upload only an authorised photo. It stays in the Studio media library and is accessible to Studio users.'],
     upload: { method: 'POST', endpoint: '/v1/media', body: 'Raw file bytes', contentTypes: ['image/jpeg', 'image/png', 'image/webp'],
       maxMegapixels: 50, maxMiB: 256, responseField: 'id' },
     examples: [
@@ -77,7 +77,7 @@ const topics = {
   },
   presenter: {
     title: 'Make a spoken presenter video locally or on RunPod',
-    tips: ['The first example stays on the Mac. The second needs authorised RunPod processing. Narration runs locally in both cases.',
+    tips: ['The first example uses local processing. The second needs authorised RunPod processing. Narration runs locally in both cases.',
       'For a photographic set, check GET /v1/scenes for available scene and angle pairs. These use RunPod. Hands and props can stay still.',
       'Use a brief test take and check lip sync and framing before committing to a long script.'],
     examples: [
@@ -117,6 +117,14 @@ export function guide(topic) {
   if (topic !== undefined) return { ...common, topic, ...topics[topic] }
   return {
     ...common, name: 'Fewzen Generation Studio',
+    quickstart: {
+      request: topics.audio.examples[0],
+      steps: [
+        'Submit the sample body once to request a voice preview. HTTP 202 returns the job id.',
+        'Replace {id} in poll with that id and GET the status every 3–5 seconds. Stop on completion, failure, cancellation or pause.',
+        'When completed, download the WAV from files.audio or the ZIP from files.bundle using the same API origin.',
+      ],
+    },
     topics: topicNames.map(id => ({ id, title: topics[id].title, path: links.index + '/' + id })),
   }
 }
