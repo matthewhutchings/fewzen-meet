@@ -1,3 +1,4 @@
+import { tuned, voiceMessage } from './options.mjs'
 import { shots, jpeg, shotPlan } from './scenes.mjs'
 import { client, session } from './cloud.mjs'
 import { randomUUID } from 'node:crypto'
@@ -36,10 +37,9 @@ async function pcm(path, { start, end }, preroll = 0) {
 }
 
 export async function remote(job, { path, save, run, update }, s = session(), api = client(s)) {
-  const supplied = job.voiceWorker === 'local'
-  let lines = job.script.lines,
-    sequence
-  if (supplied) {
+  if (!tuned(job) || job.voiceWorker !== 'local' || job.mode !== 'video') throw Error(voiceMessage)
+  let lines, sequence
+  {
     await run('ffmpeg', [
       '-v',
       'error',
@@ -96,11 +96,8 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
       }
     }
   }
-  const timing = []
-  const video = job.mode === 'video'
-  let seconds = 0,
-    voice = 0,
-    render = 0,
+  const video = true
+  let render = 0,
     activeId,
     checkpoint,
     cancelled = false
@@ -134,12 +131,12 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
     }
   }
   try {
-    for (const [i, { line }] of lines.entries()) {
+    for (const i of lines.keys()) {
       const key = 'part-' + i
       const progress = (name, p) =>
         update(
           'Cloud · ' + name + (lines.length > 1 ? ' ' + (i + 1) + '/' + lines.length : ''),
-          Math.round((supplied ? 16 : 4) + ((supplied ? 60 : 88) * (i + p / 100)) / lines.length),
+          Math.round(16 + (60 * (i + p / 100)) / lines.length),
         )
       let result = await read(key + '.json')
       if (!result) {
@@ -149,9 +146,7 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
         await save(checkpoint, JSON.stringify({ requestId, pod: s.id }))
         progress('Submitting', 0)
         const warmup = sequence?.[i]?.preroll ?? 0
-        const source = supplied
-          ? { pcm16: await pcm(path('part-speech.pcm'), lines[i], warmup) }
-          : { text: line }
+        const source = { pcm16: await pcm(path('part-speech.pcm'), lines[i], warmup) }
         if (job.scene) {
           const { angle, crop } = sequence[i]
           const shot = shots.find((s) => s.scene === job.scene && s.angle === angle)
@@ -177,7 +172,7 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
           if (!j) throw Error('Cloud job missing')
         }
         progress('Downloading', 99)
-        for (const ext of supplied ? ['mp4'] : video ? ['wav', 'mp4', 'srt'] : ['wav', 'srt']) {
+        for (const ext of ['mp4']) {
           const name = key + '.' + ext
           await retry(async () => {
             const res = await api('/' + activeId + '/Matthew.' + ext, 'GET', undefined, 120000)
@@ -213,89 +208,31 @@ export async function remote(job, { path, save, run, update }, s = session(), ap
         await api('/' + activeId, 'DELETE').catch(() => {})
         activeId = null
       }
-      if (supplied) {
-        render += result.render
-        continue
-      }
-      const subtitles = await readFile(path(key + '.srt'), 'utf8')
-      const at = (t) => {
-        const [h, m, s] = t.replace(',', '.').split(':').map(Number)
-        return seconds + h * 3600 + m * 60 + s
-      }
-      for (const block of subtitles.trim().split(/\r?\n\r?\n/)) {
-        const [, times, ...words] = block.split(/\r?\n/)
-        const [reply, end] = times.split(' --> ').map(at)
-        if (!Number.isFinite(reply + end)) throw Error('Invalid cloud captions')
-        timing.push({ reply, end, line: words.join(' ') })
-      }
-      seconds += result.seconds
-      voice += result.voice
       render += result.render
     }
-    if (supplied) {
-      await writeFile(
-        path('clips.txt'),
-        lines
-          .map(({ start, end }, i) => 'file part-' + i + '.mp4\nduration ' + (end - start) / 25)
-          .join('\n') + '\n',
-      )
-      await run('ffmpeg', [
-        '-v',
-        'error',
-        '-y',
-        '-f',
-        'concat',
-        '-safe',
-        '1',
-        '-i',
-        path('clips.txt'),
-        '-an',
-        '-c:v',
-        'copy',
-        path('portrait.mp4'),
-      ])
-      process.send?.({ timing: { render: +render.toFixed(2) } })
-      await rm(path('part-speech.pcm'), { force: true })
-      return
-    }
-    update('Cloud · Assembling', 93)
-    for (const [ext, dest] of video
-      ? [
-          ['wav', 'narration.wav'],
-          ['mp4', 'film.mp4'],
-        ]
-      : [['wav', 'narration.wav']]) {
-      const list = lines.map((_, i) => 'file part-' + i + '.' + ext).join('\n')
-      await writeFile(path('clips.txt'), list + '\n')
-      await run('ffmpeg', [
-        '-v',
-        'error',
-        '-y',
-        '-f',
-        'concat',
-        '-safe',
-        '1',
-        '-i',
-        path('clips.txt'),
-        '-c',
-        'copy',
-        path(dest),
-      ])
-    }
+    await writeFile(
+      path('clips.txt'),
+      lines
+        .map(({ start, end }, i) => 'file part-' + i + '.mp4\nduration ' + (end - start) / 25)
+        .join('\n') + '\n',
+    )
     await run('ffmpeg', [
       '-v',
       'error',
       '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '1',
       '-i',
-      path('narration.wav'),
-      '-c:a',
-      'aac',
-      '-b:a',
-      '160k',
-      path('narration.m4a'),
+      path('clips.txt'),
+      '-an',
+      '-c:v',
+      'copy',
+      path('portrait.mp4'),
     ])
-    await save('timing.json', JSON.stringify(timing))
-    process.send?.({ timing: { speech: +voice.toFixed(2), render: +render.toFixed(2) } })
+    process.send?.({ timing: { render: +render.toFixed(2) } })
+    await rm(path('part-speech.pcm'), { force: true })
   } finally {
     process.off('SIGTERM', stop)
   }

@@ -8,8 +8,8 @@ import sys
 from zipfile import BadZipFile
 from pathlib import Path
 import numpy as np
-from voices import Kokoro, rate, voices
-from matthew import LANGUAGES
+from voices import rate
+from matthew import LANGUAGES, Matthew, speech_settings
 import delivery
 
 EMOTIONS = ("neutral", "curiosity", "concern", "confidence", "amusement")
@@ -20,10 +20,9 @@ def validate(script):
     lang = script.get("language", "en")
     if not isinstance(lang, str) or lang not in LANGUAGES:
         raise ValueError("Choose a language from " + ", ".join(LANGUAGES))
-    if lang != "en" and script.get("voice") != "matthew":
-        raise ValueError("Non-English film narration requires Matthew")
-    if script.get("voice") not in (*voices, "matthew"):
-        raise ValueError("Choose matthew or a local Kokoro voice")
+    if script.get("voice") != "matthew":
+        raise ValueError("Only Matthew with Ming 3.0 Tuned is enabled")
+    speech_settings(script.get("speech"))
     lines = script["lines"]
     limit = 2000 if script.get("engine") in ("3d", "neural") else 30
     if not 1 <= len(lines) <= limit:
@@ -85,34 +84,25 @@ def narrate(script, engine, cache=None, sink=None):
                 r"\b" + re.escape(name) + r"\b", lambda _: value, spoken, flags=re.I
             )
         options = {}
-        if script["voice"] == "matthew":
-            print(f"Matthew · line {i + 1}/{len(script['lines'])}", flush=True)
-            if "seed" in item:
-                options["seed"] = item["seed"]
-        speech = script.get("speech") or {}
-        vox = speech.get("generator") == "voxcpm2"
+        print(f"Matthew · Ming 3.0 Tuned · line {i + 1}/{len(script['lines'])}", flush=True)
+        if "seed" in item:
+            options["seed"] = item["seed"]
+        speech = speech_settings(script.get("speech"))
         selection = None
-        if vox:
-            options.setdefault("seed", (418 + i * 7919) % 2**32)
-            options["instruction"] = delivery.direction(
-                speech["delivery"], dict(item, emotion=emotion), speech["emotion"]
-            )
         key = json.dumps([speech, vars(engine).get("digest"), vars(engine).get("clock_version"), i, spoken, script["voice"], script.get("language"), item["pace"], options])
         direct = False
         part = cache / (hashlib.sha256(key.encode()).hexdigest() + ".npz") if cache else None
         if part and part.exists():
             try:
                 with np.load(part, allow_pickle=False) as data:
-                    if vox:
-                        selection = json.loads(str(data["selection"]))
+                    selection = json.loads(str(data["selection"]))
                     direct = bool(data["direct"])
                     wav, phones = data["wav"], json.loads(str(data["phones"]))
             except (BadZipFile, ValueError, KeyError, EOFError):
                 part.unlink()
         if not part or not part.exists():
             wav, phones = engine.speak(spoken, script["voice"], item["pace"], **options)
-            if vox:
-                selection = engine.selection
+            selection = vars(engine).get("selection")
             direct = getattr(engine, "direct_timing", False) is True
         wav = np.array(wav, dtype="f", copy=True)
         if (
@@ -132,7 +122,7 @@ def narrate(script, engine, cache=None, sink=None):
         end = pos + len(wav)
         turns.append(
             dict(
-                **({"selection": selection, "pauses": delivery.pauses(wav)} if vox else {}),
+                selection=selection, pauses=delivery.pauses(wav),
                 start=pos / rate,
                 reply=pos / rate,
                 end=end / rate,
@@ -163,15 +153,8 @@ def narrate(script, engine, cache=None, sink=None):
 def record(source, out, engine=None):
     script = json.loads(source.read_text())
     validate(script)
-    if engine is not None:
-        if script["voice"] != "matthew":
-            raise ValueError("Unexpected queue voice")
-    elif script["voice"] == "matthew":
-        from matthew import Matthew
-
-        engine = Matthew(script.get("language", "en"), direct=script.get("engine") in ("3d", "neural"), speech=script.get("speech"))
-    else:
-        engine = Kokoro()
+    if engine is None:
+        engine = Matthew(script.get("language", "en"), speech=script.get("speech"))
     cache = out / ".speech" if script.get("engine") in ("3d", "neural") else None
     if cache:
         cache.mkdir(parents=True, exist_ok=True)

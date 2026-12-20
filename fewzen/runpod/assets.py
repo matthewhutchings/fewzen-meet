@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import sys
 import tarfile
@@ -44,11 +45,12 @@ with tarfile.open(sys.argv[1], "w:gz", compresslevel=1) as tar:
             details[k] = "/detail-" + k + ".png"
             add("static" + details[k], p)
     add("static/details", json.dumps(details).encode())
-    d = Path("matthew-ai-voice-training-upload")
-    (clip,) = [
-        c
-        for c in json.loads((d / "manifest.json").read_text())
-        if c["file"] == "clips/matthew-013.wav" and c["speaker"] == "Matthew Hutchings"
-    ]
-    add("ref.wav", d / clip["file"])
-    add("ref.txt", clip["transcript"].strip().encode())
+    if os.environ.get("FEWZEN_BATCH_POD") != "1":
+        d = Path("matthew-ai-voice-training-upload")
+        (clip,) = [
+            c
+            for c in json.loads((d / "manifest.json").read_text())
+            if c["file"] == "clips/matthew-013.wav" and c["speaker"] == "Matthew Hutchings"
+        ]
+        add("ref.wav", d / clip["file"])
+        add("ref.txt", clip["transcript"].strip().encode())

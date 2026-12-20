@@ -18,15 +18,14 @@ Use this API to make Matthew videos, create narration, rerender a saved recordin
 | Same words and identical recording | `"recordingFrom":"<completed ID>"` | Reuse WAV and timings, render or reframe the portrait |
 | No cloud processing | `"worker":"local"` | Mac renderer, default Business Detail |
 | Off-camera presentation | `"scene":"interview","angle":"profile"` | Neural video with an angled portrait |
-| RunPod speech and video | `"worker":"runpod","voiceWorker":"runpod","profile":"wide"` | English Qwen speech and neural video |
-| Voice only | `"mode":"audio","worker":"local"` | Local WAV and M4A. Use `worker: "runpod"` for cloud speech |
+| Voice only | `"mode":"audio","worker":"local"` | Local Ming Tuned WAV and M4A |
 | Prepare a script only | `"mode":"script","worker":"local"` | No video or voice synthesis |
 
 **3D video is disabled.** Do not request 3D engines, presets, performance controls or classic video. Existing downloads and saved recordings remain available.
 
-**Important default.** A plain video body with only `text` uses hybrid. Explicit `"worker":"runpod"` alone with plain text uses cloud speech too. Legacy presets, avatar settings, local engines and performance controls can select the Mac renderer. For hybrid, send both worker fields in the first row and omit local presets. Confirm the response shows `worker=runpod`, `voiceWorker=local`, `profile=wide` and `engine=neural`. If routing differs from the request, inspect it before submitting anything else.
+**Only Ming 3.0 Tuned can narrate.** Omit the generator or use `ming-tuned`. The Mac prepares all speech, including explicit `worker: "runpod"` video requests. RunPod accepts prepared audio for wide video. Legacy recordings remain downloadable. To use an old script, submit its words in a new request with a fresh key. Only reuse recordings with `canReuseRecording: true`.
 
-The default hybrid path sends the prepared narration to RunPod. Cloud speech sends the text instead. GPU setup uploads the avatar assets and voice reference. Keep the Mac awake for queue management, local speech, composition and downloads.
+Queue GPU setup uploads avatar assets. The voice reference stays on the Mac. Keep the Mac awake for queue management, local speech, composition and downloads.
 
 ## 3. Submit once
 
@@ -65,7 +64,7 @@ Use `recordingFrom` in place of `text` to keep a saved voice take. Switching sce
   "voiceWorker": "local",
   "language": "en",
   "voice": {
-    "generator": "voxcpm2",
+    "generator": "ming-tuned",
     "delivery": "conversational",
     "takes": 2,
     "mastering": "studio"
@@ -126,7 +125,7 @@ Use `POST /v1/productions` when one finished film needs several kinds of section
   "worker": "local",
   "mode": "audio",
   "language": "es",
-  "voice": {"generator":"classic","mastering":"studio"},
+  "voice": {"generator":"ming-tuned","mastering":"studio"},
   "text": "Hola. Gracias por tu tiempo."
 }
 ```
@@ -138,12 +137,12 @@ Use `POST /v1/productions` when one finished film needs several kinds of section
 ```
 
 
-### Cloud voice and video
+### Local Ming narration with RunPod video
 
 ```json
 {
   "worker": "runpod",
-  "voiceWorker": "runpod",
+  "voiceWorker": "local",
   "profile": "wide",
   "framing": "medium",
   "text": "Welcome to Fewzen."
@@ -246,13 +245,12 @@ Check HTTP 200 and a nonzero size using HEAD or GET. Test downloaded archives wi
 
 ## 7. Options and limits
 
-- **Local speech and hybrid.** Matthew is the only voice. Language codes are `en`, `es`, `it`, `de`, `fr`, `nl`, `pl`, `pt-BR`, `sv`. Supply the actual translated wording. Selecting a language does not translate the script. Use `classic` for non-English. English VoxCPM2 supports `conversational`, `presenter` and `storytelling` with 1–3 takes. Mastering is `standard` or `studio`. A pronunciation map such as `"pronunciation":{"Fewzen":"Few-zen"}` controls spoken spelling.
-- **Take A.** For English VoxCPM2 conversational narration with local speech, use `text` and keep related sentences in the same paragraph. The queue groups up to 210 characters per take with seed 217. Newlines add a 650 ms pause. Take A defaults to `voice.mastering: "warm"`. Omit mastering to follow the default or select `standard` for the original mix. Standalone 3D video keeps its original timing.
+- **Speech.** Matthew uses Ming 3.0 Tuned, conversational delivery, medium speed and one take by default. Use 1–3 takes. Supply translated words for `es`, `fr` or `de`. English (`en`) was used in the voice test. A standalone “um” cues hesitation while the captions retain the written word.
+- **Timing.** Keep related sentences in the same paragraph. The queue groups up to 210 characters per take with seed 217. Newlines add a 650 ms pause. Mastering defaults to `warm`. You can select `standard` or `studio` explicitly.
 - **Lines.** Each `line` is one spoken beat, up to 210 characters. `pace` is 0.8–1.2, `pause` is 160–2400 milliseconds, `seed` is an unsigned 32-bit integer. Read valid `cue`, `emotion` and `expression` values from capabilities. Expressions cannot force a precise neural pose. Local Detail and Live accept up to 30 lines. Hybrid supports up to 2,000 beats or 200,000 input text characters, subject to the request size limit. Hybrid takes split at up to 30 seconds, preferring pauses. A visible change in motion is possible at a join.
 - **Drafting.** Use `brief` instead of spoken text only when the caller wants a generated script. It requires local Ollama and the configured catalogue or an inline `source`. Review claims before using the draft.
 - **Hybrid video.** The 640px square portrait is composited and interpolated to 1080p30. Choose `camera.style` or `output.camera`, never both. Values are `fixed`, `edited`, `both` and `cinematic`. Edited cuts depend on available pauses. Cinematic applies a slow push. Face tracking stabilises framing. Use `framing` once, with `wide`, `medium` or `close`, or top-level numeric `zoom` from 1 to 1.3.
 - **Background and review.** `"output":{"background":"transparent"}` requests a large ProRes MOV on hybrid video. Omit rooms and disable HTML review. For an opaque custom room, POST raw JPEG or PNG bytes to `/v1/assets` with the exact image MIME type, up to 10 MiB and 8192 pixels per dimension. Expect HTTP 201 with `id`. Pass that as `room` on a compatible edited hybrid job. HTML review requires both cameras, audio and an opaque background. `output.audio:false` suppresses separate audio downloads, it does not mute the video.
-- **Cloud speech.** English Matthew only. Use plain text or plain line objects without local controls. Limit 3,000 characters and 30 takes per job. Newlines start takes. Neural takes split at 260 characters and classic at 600. Profiles are `wide` for neural 1080p30, `studio` for 512×512 at 25 fps. The `classic` profile is audio only. For cloud audio omit the video profile.
 - **Batch and scheduling.** POST `/v1/batches` with 1–50 generation bodies under `jobs`. One invalid item rejects the batch. Use one idempotency key for the batch and track each returned `jobs[].id`. JSON is limited to 512 KiB including the entire batch. Use `priority` of `low`, `normal` or `high`. Supply `scheduledAt` as an ISO timestamp with a timezone. Scheduling does not reserve a GPU.
 
 ### Batch example for script review

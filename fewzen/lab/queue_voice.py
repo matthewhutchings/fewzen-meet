@@ -21,7 +21,6 @@ def serve():
                 engine = Matthew(script.get('language', 'en'), direct=script.get('engine') in ('3d', 'neural'), speech=script.get('speech'))
                 if previous and (previous.language, previous.digest, previous.generator) == (engine.language, engine.digest, engine.generator):
                     engine.model = previous.model
-                    engine.guide = previous.guide
                     if engine.clock_version == previous.clock_version:
                         engine.clock = previous.clock
                 previous = None

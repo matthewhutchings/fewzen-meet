@@ -5,17 +5,15 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { start, subnet } from './server.mjs'
+import { resolveSubmission } from './routing.mjs'
 import { resolveJob } from './options.mjs'
 import { deliver, validateHook } from './events.mjs'
 
-test('new languages work with presets, briefs, nested voice and regional Portuguese', () => {
+test('only Ming languages work with presets, briefs and nested voice', () => {
   for (const [language, name] of Object.entries({
     de: 'german',
     fr: 'french',
-    nl: 'dutch',
-    pl: 'polish',
-    'pt-BR': 'brazilian-portuguese',
-    sv: 'swedish',
+    es: 'spanish',
   })) {
     assert.equal(resolveJob({ language, brief: 'Explain meeting notes' }).script.language, language)
     assert.equal(resolveJob({ text: 'Test', preset: 'matthew-' + name }).script.language, language)
@@ -24,8 +22,8 @@ test('new languages work with presets, briefs, nested voice and regional Portugu
       language,
     )
   }
-  for (const language of ['pt', 'pt-br', 'pt_BR'])
-    assert.equal(resolveJob({ text: 'Olá', language }).script.language, 'pt-BR')
+  for (const language of ['pt', 'pt-br', 'pt_BR', 'it', 'sv', 'nl', 'pl'])
+    assert.throws(() => resolveJob({ text: 'Test', language }), /language/)
   assert.throws(() => resolveJob({ language: 'xx', text: 'Test' }), /language/)
 })
 
@@ -38,12 +36,12 @@ test('approved defaults, nested controls and script limits', () => {
   const custom = resolveJob({
     avatar: { engine: 'live' },
     preset: 'matthew-studio',
-    voice: { name: 'matthew', language: 'it' },
+    voice: { name: 'matthew', language: 'fr' },
     lines: [{ line: 'Ciao', expression: 'smile', emotion: 'amusement', seed: 0 }],
   })
   assert.equal(custom.script.portrait, 'studio')
   assert.equal(custom.script.engine, 'live')
-  assert.equal(custom.script.language, 'it')
+  assert.equal(custom.script.language, 'fr')
   for (const change of [
     { mouth: 'muse' },
     { voice: 'bella', language: 'es' },
@@ -102,7 +100,7 @@ test('local API persists jobs, validates batches, retries, serves only published
   assert.deepEqual((await api('capabilities')).voice, ['matthew'])
   const schema = (await api('openapi.json')).components.schemas.Generation.properties.voice.oneOf
   const languages = (await api('capabilities')).language
-  assert.deepEqual(languages, ['en', 'es', 'it', 'de', 'fr', 'nl', 'pl', 'pt-BR', 'sv'])
+  assert.deepEqual(languages, ['en', 'es', 'de', 'fr'])
   assert.deepEqual(schema[1].properties.language.enum, languages)
   assert.deepEqual(schema[0].enum, ['matthew'])
   assert.deepEqual(schema[1].properties.name.enum, ['matthew'])
@@ -364,9 +362,8 @@ test('prefetch holds video until the preceding worker closes and dispatch honour
 
 test('Take A defaults to warm mastering and respects explicit mixes', () => {
   const input = { text: 'Hello.' }
-  const generator = 'voxcpm2'
-  assert.equal(resolveJob({ ...input, voice: { generator: 'classic' } }).mastering, 'standard')
-  assert.equal(resolveJob({ ...input, voice: { generator, delivery: 'presenter' } }).mastering, 'standard')
+  const generator = 'ming-tuned'
+  assert.equal(resolveJob(input).mastering, 'warm')
   for (const mastering of ['standard', 'studio', 'warm']) {
     assert.equal(resolveJob({ ...input, voice: { generator, mastering } }).mastering, mastering)
   }
@@ -380,22 +377,12 @@ test('Take A defaults to warm mastering and respects explicit mixes', () => {
 
 test('English delivery options validate independently of rendering and language', () => {
   const job = (voice, extra = {}) => resolveJob({ text: 'Hello.', voice, ...extra })
-  const generator = 'voxcpm2'
-  for (const delivery of ['conversational', 'presenter', 'storytelling']) {
-    const voice = { generator, delivery, takes: 3 }
-    assert.deepEqual(job(voice, { mode: 'audio' }).speech, {
-      ...voice,
-      greetingCheck: 1,
-      emotion: 'automatic',
-    })
-    assert.equal(job(voice, { engine: '3d', performance: { emotion: 'concern' } }).speech.emotion, 'concern')
-  }
-  assert.equal(job({ generator }).speech.takes, 1)
-  assert.equal(job({ generator }).speech.delivery, 'conversational')
-  assert.equal(job({ language: 'es' }).speech.generator, 'classic')
-  assert.equal(job({ generator: 'omnivoice' }).speech.generator, 'omnivoice')
+  const generator = 'ming-tuned'
+  assert.deepEqual(job({}).speech, { generator, delivery: 'conversational', takes: 1, greetingCheck: 1 })
+  assert.equal(job({ language: 'es', takes: 3 }).speech.generator, generator)
+  for (const old of ['classic', 'omnivoice', 'voxcpm2', 'ming', 'fish', 'chatterbox', 'step'])
+    assert.throws(() => job({ generator: old }), /Ming/)
   for (const invalid of [
-    { language: 'es' },
     { takes: 0 },
     { takes: 4 },
     { takes: '2' },
@@ -414,7 +401,7 @@ test('regenerating a pre-check greeting cannot reuse unchecked audio or video', 
     await rm(root, { recursive: true, force: true })
   })
   q.pause(true)
-  const input = { worker: 'local', text: 'Hi there.', voice: { generator: 'voxcpm2' } }
+  const input = { worker: 'local', text: 'Hi there.', voice: { generator: 'ming-tuned' } }
   const [parent] = q.submit([input])
   parent.status = 'completed'
   parent.result = { files: { timing: 'timing.json' } }
@@ -427,25 +414,25 @@ test('regenerating a pre-check greeting cannot reuse unchecked audio or video', 
 
 test('cloud jobs validate supported features and keep all spoken text', () => {
   const text = 'Here is one sentence. '.repeat(34).trim()
-  const job = resolveJob({ worker: 'cloud', engine: 'neural', quality: 'hd', framing: 'close', text })
+  const job = resolveSubmission({ worker: 'cloud', engine: 'neural', quality: 'hd', framing: 'close', text })
   assert.equal(job.profile, 'wide')
   assert.equal(job.zoom, 1.24)
   assert.equal(job.worker, 'runpod')
   assert.equal(job.script.lines.map((r) => r.line).join(' '), text)
   assert.ok(job.script.lines.every((r) => r.line.length <= 260))
-  assert.equal(resolveJob({ worker: 'runpod', mode: 'audio', text }).profile, 'classic')
-  assert.equal(resolveJob({ worker: 'runpod', engine: '3d', text }).script.engine, '3d')
+  assert.throws(() => resolveSubmission({ worker: 'runpod', mode: 'audio', text }))
+  assert.throws(() => resolveSubmission({ worker: 'runpod', engine: '3d', text }))
   for (const opt of [
     { worker: 'other' },
     { zoom: 2 },
     { profile: 'studio', framing: 'close' },
-    { language: 'fr' },
+    { voiceWorker: 'runpod' },
     { text: 'x'.repeat(261) },
     { lines: [{ line: 'hi' }] },
     { room: 'example' },
     { mode: 'script' },
   ]) {
-    assert.throws(() => resolveJob({ worker: 'runpod', text, ...opt }), { status: 422 })
+    assert.throws(() => resolveSubmission({ worker: 'runpod', text, ...opt }), { status: 422 })
   }
 })
 
@@ -472,7 +459,7 @@ test('offline cloud jobs remain queued while the Mac runs; management requires a
     })
   const res = await post('batches', {
     jobs: [
-      { worker: 'runpod', text: 'First.' },
+      { worker: 'runpod', text: 'First.', scheduledAt: '2099-01-01T00:00:00Z' },
       { worker: 'local', text: 'Second.', mode: 'script' },
     ],
   })
@@ -501,14 +488,14 @@ test('API routing defaults to Mac speech and neural video without breaking local
   assert.equal(route({ text, mode: 'audio' }).worker, undefined)
   assert.throws(() => route({ text, preset: 'matthew-3d' }), /3D video is disabled/)
   assert.equal(route({ text, worker: 'local' }).script.engine, 'detail')
-  assert.equal(route({ text, worker: 'runpod' }).speech.generator, 'Qwen 1.7B')
-  assert.equal(route({ text, voice: { worker: 'runpod' } }).speech.generator, 'Qwen 1.7B')
+  assert.equal(route({ text, worker: 'runpod' }).speech.generator, 'ming-tuned')
+  assert.throws(() => route({ text, voice: { worker: 'runpod' } }), /Ming/)
   const full = route({
     worker: 'runpod',
     engine: 'neural',
     voice: {
       worker: 'local',
-      generator: 'voxcpm2',
+      generator: 'ming-tuned',
       delivery: 'conversational',
       takes: 3,
       mastering: 'studio',
@@ -524,7 +511,7 @@ test('API routing defaults to Mac speech and neural video without breaking local
   assert.equal(full.speech.takes, 3)
   assert.equal(full.mastering, 'studio')
   assert.equal(route({ text, language: 'fr' }).script.language, 'fr')
-  assert.equal(route({ text, language: 'fr' }).speech.generator, 'classic')
+  assert.equal(route({ text, language: 'fr' }).speech.generator, 'ming-tuned')
   assert.throws(() => route({ text, voiceWorker: 'local', worker: 'runpod', profile: 'classic' }))
   assert.throws(() => route({ text, output: { followCamera: true, camera: 'cinematic' } }))
   assert.throws(() => route({ text, worker: 'local', voiceWorker: 'runpod' }))
@@ -586,7 +573,7 @@ test('mixed API batch exposes the default split and explicitly local and cloud o
     [
       ['runpod', 'local', 'neural'],
       ['local', 'local', 'detail'],
-      ['runpod', 'runpod', 'neural'],
+      ['runpod', 'local', 'neural'],
       ['local', 'local', 'detail'],
     ],
   )
@@ -634,7 +621,7 @@ test('hybrid dispatch completes each stage once and leaves the GPU free during c
   assert.equal(j.attempts, 1)
 })
 
-test('API retires 3D video while retaining previous work and classic audio', async (t) => {
+test('API retires 3D video while retaining previous work and Ming audio', async (t) => {
   const { DatabaseSync } = await import('node:sqlite')
   const home = await mkdtemp(join(tmpdir(), 'video-policy-'))
   const db = new DatabaseSync(join(home, 'queue.db'))
@@ -674,7 +661,7 @@ test('API retires 3D video while retaining previous work and classic audio', asy
   await api('queue/pause', {})
   const caps = await api('capabilities')
   assert.ok(!caps.engine.includes('3d'))
-  assert.deepEqual(caps.cloudProfiles, ['wide', 'studio'])
+  assert.deepEqual(caps.cloudProfiles, ['wide'])
   assert.ok(!JSON.stringify(await api('openapi.json')).includes('"3d"'))
   assert.deepEqual(await api('presets'), caps.presets)
   assert.equal((await api('generations/gen_queued')).status, 'paused')
@@ -696,15 +683,13 @@ test('API retires 3D video while retaining previous work and classic audio', asy
   }
   await api('batches', { jobs: [{ text: 'Hello.' }, input] }, 422)
   assert.equal((await api('queue')).jobs.length, 4)
-  assert.equal(
-    (await api('generations', { worker: 'runpod', mode: 'audio', text: 'Hello.' }, 202)).profile,
-    'classic',
-  )
+  await api('generations', { worker: 'runpod', mode: 'audio', text: 'Hello.' }, 422)
+  assert.equal((await api('generations', { mode: 'audio', text: 'Hello.' }, 202)).speech.generator, 'ming-tuned')
 })
 
 test('Take A keeps related questions together for audio and neural video', async () => {
   const { resolveSubmission } = await import('./routing.mjs')
-  const voice = { generator: 'voxcpm2' }
+  const voice = { generator: 'ming-tuned' }
   const question =
     'Before we get into the numbers, can I ask you something? If we brought the launch forward a week, what would that mean for your team?'
   const followUp =
@@ -724,8 +709,8 @@ test('Take A keeps related questions together for audio and neural video', async
   }
 })
 
-test('Take A respects direction and leaves other delivery modes alone', () => {
-  const voice = { generator: 'voxcpm2' }
+test('Tuned Ming keeps explicit pauses and blocks old delivery modes', () => {
+  const voice = { generator: 'ming-tuned' }
   const line = { line: 'One. Two.', seed: 0, pace: 0.9, pause: 975, cue: 'question', services: [] }
   assert.deepEqual(resolveJob({ voice, lines: [line] }).script.lines, [line])
   for (const other of [
@@ -733,17 +718,12 @@ test('Take A respects direction and leaves other delivery modes alone', () => {
     { ...voice, delivery: 'presenter' },
     { ...voice, delivery: 'storytelling' },
   ]) {
-    const rows = resolveJob({ voice: other, text: line.line }).script.lines
-    assert.deepEqual(
-      rows.map((row) => row.line),
-      ['One.', 'Two.'],
-    )
-    assert.ok(rows.every((row) => row.seed === undefined))
+    assert.throws(() => resolveJob({ voice: other, text: line.line }), /Ming|delivery/)
   }
 })
 
 test('Take A prefers sentences, clauses and then words for long passages', () => {
-  const voice = { generator: 'voxcpm2' }
+  const voice = { generator: 'ming-tuned' }
   for (const [end, pause] of [
     ['.', 320],
     [',', 220],
@@ -756,4 +736,41 @@ test('Take A prefers sentences, clauses and then words for long passages', () =>
     assert.equal(rows.map((row) => row.line).join(' '), text)
   }
   assert.throws(() => resolveJob({ voice, text: 'a'.repeat(211) }), /210/)
+})
+
+test('archived audio stays downloadable but cannot be replayed by retries, keys or recording copies', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { queue } = await import('./queue.mjs')
+  const { recordingCopy } = await import('./routing.mjs')
+  const home = await mkdtemp(join(tmpdir(), 'ming-policy-'))
+  const input = { worker: 'local', text: 'Same words.', mode: 'audio' }
+  const setup = queue(home)
+  setup.pause(true)
+  const [source] = setup.submit([input], 'old-key')
+  const [waiting] = setup.submit([input])
+  await new Promise((done) => setup.close(done))
+  const db = new DatabaseSync(join(home, 'queue.db'))
+  source.status = 'completed'
+  source.result = { files: { timing: 'timing.json', audio: 'narration.wav' } }
+  source.job.speech.generator = 'voxcpm2'
+  delete waiting.job.speech
+  for (const j of [source, waiting])
+    db.prepare('UPDATE jobs SET data=? WHERE id=?').run(JSON.stringify(j), j.id)
+  db.close()
+  const q = queue(home)
+  t.after(async () => {
+    await new Promise((done) => q.close(done))
+    await rm(home, { recursive: true, force: true })
+  })
+  const old = q.get(source.id)
+  assert.equal(q.get(waiting.id).status, 'paused')
+  assert.throws(() => q.action(q.get(waiting.id), 'resume'), /Ming/)
+  assert.ok(q.view(old).files.audio)
+  assert.equal(q.view(old).canReuseRecording, false)
+  assert.throws(() => recordingCopy(old), /Ming/)
+  assert.throws(() => q.submit([{ recordingFrom: source.id }]), /Ming/)
+  assert.throws(() => q.submit([input], 'old-key'), /Ming/)
+  const [fresh] = q.submit([input], 'fresh-key', old)
+  assert.equal(fresh.job.reuseAudio, undefined)
+  assert.equal(fresh.job.speech.generator, 'ming-tuned')
 })

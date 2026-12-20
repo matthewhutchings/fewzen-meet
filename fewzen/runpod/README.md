@@ -29,13 +29,16 @@ Set RUNPOD_API_KEY in the ignored root .env. Include --fewzen only to enable FEW
 
 ## Video generation
 
-Open **Video generation** in the private launcher. Add English scripts of up to 3,000 characters and 50 speech segments. The queue runs in submission order. A live call reserves the stage until it ends, and pending generations reserve it until the queue empties. Cancelling an active job takes effect at the next speech segment or render batch. Closing a tab leaves jobs running. Download results before stopping the pod or restarting the front end. Completed jobs survive front-end restarts on the same running pod. Pending and active jobs do not. The cloud queue is separate from the Mac queue. Remove deletes the job files.
+For directed offline presenter footage on a dedicated GPU, see the [Wan speech-to-video workflow](wan/README.md). The instructions below cover video in the live launcher.
+
+Use [Generation Studio](../generation/README.md) on the Mac for new jobs. The pod lists completed files and accepts prepared narration for animation only. Live calls are separate.
 
 Send the launch secret as an Authorization Bearer token over HTTPS. Keep it out of URLs and logs.
 
-- POST /jobs accepts `{"text":"Hello from Matthew.","video":true}`. Set video to false for narration only.
-- GET /jobs lists jobs, progress, live and busy flags. Timing fields are seconds and exclude time waiting in the queue.
-- GET /jobs/{id}/{name} downloads a file listed in the job's files array. Captions follow speech segment timing. Video uses a fixed camera and room, GPU WebGL rendering and CPU H.264 encoding.
+- POST /jobs accepts `video: true`, `profile: "wide"` and up to 30 seconds of base64 mono 16 kHz signed PCM in `pcm16`. Text requests are disabled.
+- GET /jobs lists jobs, progress, live and busy flags.
+- GET /jobs/{id}/{name} downloads a listed file.
+
 - DELETE /jobs/{id} cancels pending or active work or removes a completed job.
 
 The trial allows 40 jobs including finished entries. Each running job times out after 30 minutes. Automatic pod shutdown can interrupt jobs sooner.
@@ -44,8 +47,6 @@ From the project root the helper uses the current pod ID and launcher credential
 
 ```sh
 node fewzen/runpod/queue.mjs url
-node fewzen/runpod/queue.mjs video "Hi, I'm Matthew. Let's get started."
-node fewzen/runpod/queue.mjs voice - < script.txt
 node fewzen/runpod/queue.mjs list
 node fewzen/runpod/queue.mjs download JOB_ID
 ```
@@ -54,13 +55,11 @@ Submissions return a job ID. Download after the status reaches Ready. Files go i
 
 ## Optional neural trial
 
-After the normal deployment, run `node fewzen/runpod/control.mjs pro-trial` from the project root. This requires the existing Business source and lab flash-mac checkout at e7dc9cbe563684b97670f66d19dcf8d2aa2c9045. It uploads the portrait and inference code to the same pod, installs isolated dependencies and downloads about 11 GB of models. Check /tmp/studio-install.log on the pod. GET /jobs reports studio availability.
-
-Run `node fewzen/runpod/queue.mjs studio "Your script"` or POST /jobs with `{"video":true,"profile":"studio","text":"Your script"}`. Use English and at most 260 characters. This profile uses Qwen3 TTS 1.7B and FlashHead Pro at 512 square and 25 fps, a single caption for the whole take and a fixed Business portrait. Review for dropped words, dental colour shifts and identity changes before use. The default classic profile still uses the live 3D asset at 1080p30.
+After the normal deployment, run `node fewzen/runpod/control.mjs pro-trial` from the project root. This requires the existing Business source and lab flash-mac checkout at e7dc9cbe563684b97670f66d19dcf8d2aa2c9045. It uploads the portrait and inference code to the same pod, installs isolated dependencies and downloads about 11 GB of models. Check /tmp/studio-install.log on the pod. GET /jobs reports wide availability.
 
 ## Neural widescreen
 
-Use `node fewzen/runpod/queue.mjs wide "Your script"` or POST /jobs with `{"video":true,"profile":"wide","zoom":1.12,"text":"Your script"}`. GET /jobs reports wide availability. This profile generates a 640×640 neural performance at 25 fps. MODNet separates the presenter from the scene, FFmpeg estimates intermediate frames, and the presenter is enlarged and composited over the office set at 1920×1080 and 30 fps. Check fast blinks, teeth and jacket edges before publishing. Allow up to 260 English characters per take. Zoom ranges from 1 to 1.3 with a default of 1.12.
+The pod generates a 640×640 performance at 25 fps. The Mac composites it at 1080p30 and adds the original Ming audio. Check fast blinks, teeth and jacket edges before publishing.
 
 Deploy the code and optional pro-trial assets together. The pro-trial pack requires the original business portrait, fewzen/avatar/rooms.png, .fewzen-avatar/models/modnet.onnx and local FFmpeg. The 768 trial needs more free VRAM than the shared live pod normally has. To test with a dedicated GPU after provisioning the assets, run the following from /tmp/pro, with a WAV already in the working directory.
 

@@ -69,7 +69,9 @@ class QueueAudio(unittest.IsolatedAsyncioTestCase):
                     base_url="http://test",
                     headers={"Authorization": "Bearer test"},
                 ) as client:
-                    req = dict(video=True, profile="wide", text="Hello.")
+                    legacy = dict(video=True, profile="wide", text="Hello.")
+                    self.assertEqual((await client.post("/jobs", json=legacy)).status_code, 422)
+                    req = dict(video=True, profile="wide", pcm16=jobs.base64.b64encode(bytes(32000)).decode())
                     self.assertTrue((await client.get("/jobs")).json()["wide"])
                     for override in [{"profile": "classic"}, {"engine": "3d"}]:
                         response = await client.post("/jobs", json={**req, **override})

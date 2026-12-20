@@ -9,7 +9,7 @@ import { fork } from 'node:child_process'
 import { join } from 'node:path'
 import { rmSync, mkdirSync, readFileSync, writeFileSync, openSync, closeSync, existsSync } from 'node:fs'
 import { resolveSubmission } from './routing.mjs'
-import { check, keys } from './options.mjs'
+import { check, keys, tuned, voiceMessage } from './options.mjs'
 import { compileProduction, mediaAsset } from './production.mjs'
 
 const rank = { high: 0, normal: 1, low: 2 }
@@ -42,6 +42,16 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     check(j, 'Unknown job', 404)
     return j
   }
+  function permitted(j) {
+    if (j.job.kind === 'production')
+      return productionChildren(j).every(([, child]) => tuned(child?.job))
+    return j.job.mode === 'script' || tuned(j.job)
+  }
+  function currentRequest(id) {
+    const j = get(id)
+    check(permitted(j), voiceMessage + ' Use a new idempotency key.', 409)
+    return j
+  }
   for (const j of jobs.values()) {
     if (j.status === 'running' || j.status === 'cancelling') {
       j.status = j.status === 'running' ? 'queued' : 'cancelled'
@@ -49,9 +59,9 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       j.progress = 0
       save(j)
     }
-    if (j.status === 'queued' && disabledVideo(j.job)) {
+    if (j.status === 'queued' && (disabledVideo(j.job) || !permitted(j))) {
       j.status = 'paused'
-      j.stage = disabledMessage
+      j.stage = disabledVideo(j.job) ? disabledMessage : voiceMessage
       save(j)
     }
   }
@@ -77,11 +87,12 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
               ? 'compose'
               : 'gpu'
           : undefined,
-      canReuseRecording: !!(j.result?.files?.audio && j.result?.files?.timing),
+      canRun: permitted(j),
+      canReuseRecording: tuned(j.job) && !!(j.result?.files?.audio && j.result?.files?.timing),
       profile: j.job.profile,
       zoom: j.job.zoom,
       engine: script.engine,
-      speech: j.job.speech ?? { generator: 'classic' },
+      speech: j.job.speech ?? (j.job.kind === 'production' ? undefined : { generator: 'legacy' }),
       quality: j.job.quality,
       camera: j.job.camera,
       scene: j.job.scene,
@@ -145,7 +156,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     const previous = db.prepare('SELECT * FROM requests WHERE key=?').get(key)
     if (!previous) return null
     check(previous.hash === hash, 'Key already used for different input', 409)
-    return JSON.parse(previous.ids).map(get)
+    return JSON.parse(previous.ids).map(currentRequest)
   }
   function productionChildren(j) {
     return (j.job.manifest?.sections ?? [])
@@ -184,7 +195,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       const previous = db.prepare('SELECT * FROM requests WHERE key=?').get(key)
       if (previous) {
         check(previous.hash === hash, 'Key already used for different input', 409)
-        return JSON.parse(previous.ids).map(get)
+        return JSON.parse(previous.ids).map(currentRequest)
       }
     }
     const batch = items.map((input, i) => {
@@ -199,7 +210,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
         const { portrait, engine, mouth, title, source, ...audio } = job.script
         const original = parent.job.script
         if (
-          JSON.stringify(job.speech) === JSON.stringify(parent.job.speech ?? { generator: 'classic' }) &&
+          JSON.stringify(job.speech) === JSON.stringify(parent.job.speech) &&
           job.mastering === (parent.job.mastering ?? 'standard') &&
           Object.entries(audio).every(
             ([key, value]) => JSON.stringify(original[key]) === JSON.stringify(value),
@@ -273,7 +284,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       if (section.type !== 'avatar') continue
       const existing = oldSections.get(section.id)
       let generation = section.generation
-      if (existing?.jobId && existing.fingerprint === section.fingerprint) {
+      if (existing?.jobId && tuned(jobs.get(existing.jobId)?.job) && existing.fingerprint === section.fingerprint) {
         section.jobId = existing.jobId
         continue
       }
@@ -281,6 +292,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       const oldJob = existing?.jobId ? jobs.get(existing.jobId) : null
       if (
         oldJob?.status === 'completed' &&
+        tuned(oldJob.job) &&
         oldJob.result?.files?.audio &&
         JSON.stringify(existing.speech) === JSON.stringify(section.speech)
       ) {
@@ -574,7 +586,10 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     }
   }
   function action(j, op) {
-    if (['retry', 'resume', 'promote'].includes(op)) checkVideo(j.job)
+    if (['retry', 'resume', 'promote'].includes(op)) {
+      checkVideo(j.job)
+      check(permitted(j), voiceMessage)
+    }
     if (op === 'cancel') {
       check(['running', 'queued', 'paused'].includes(j.status), 'Cannot cancel this job', 409)
       if (j.job.kind === 'production')

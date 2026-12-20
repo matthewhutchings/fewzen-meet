@@ -1,11 +1,18 @@
 {
-  "en": {"label":"British English","phonemes":"en-gb","qwen":"english"},
-  "es": {"label":"Spanish","phonemes":"es","qwen":"spanish"},
-  "it": {"label":"Italian","phonemes":"it","qwen":"italian"},
-  "de": {"label":"German","phonemes":"de","qwen":"german"},
-  "fr": {"label":"French","phonemes":"fr-fr","qwen":"french"},
-  "nl": {"label":"Dutch","phonemes":"nl"},
-  "pl": {"label":"Polish","phonemes":"pl"},
-  "pt-BR": {"label":"Brazilian Portuguese","phonemes":"pt-br","qwen":"portuguese"},
-  "sv": {"label":"Swedish","phonemes":"sv"}
+  "en": {
+    "label": "British English",
+    "ming": "English"
+  },
+  "es": {
+    "label": "Spanish",
+    "ming": "Spanish"
+  },
+  "de": {
+    "label": "German",
+    "ming": "German"
+  },
+  "fr": {
+    "label": "French",
+    "ming": "French"
+  }
 }

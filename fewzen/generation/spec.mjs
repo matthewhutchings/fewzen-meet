@@ -11,10 +11,10 @@ const script = object({
   worker: {
     ...enumeration(c.worker),
     description:
-      'Defaults to RunPod video with Mac narration. Explicit runpod alone selects cloud speech too.',
+      'Ming 3.0 Tuned runs locally. RunPod renders wide video only.',
   },
   videoWorker: enumeration(['local', 'runpod']),
-  voiceWorker: enumeration(['local', 'runpod']),
+  voiceWorker: enumeration(['local']),
   recordingFrom: text,
   scene: text,
   angle: text,
@@ -47,7 +47,7 @@ const script = object({
     oneOf: [
       enumeration(c.voice),
       object({
-        worker: enumeration(['local', 'runpod']),
+        worker: enumeration(['local']),
         name: enumeration(c.voice),
         mastering: enumeration(c.mastering),
         generator: enumeration(c.generator),
@@ -411,6 +411,10 @@ export const spec = {
               }),
               speech: object({
                 text,
+                generator: enumeration(c.generator),
+                mastering: enumeration(c.mastering),
+                language: enumeration(c.language),
+                pronunciation: { type: 'object' },
                 delivery: enumeration(c.delivery),
                 takes: { type: 'integer', enum: c.takes },
               }),

@@ -7,7 +7,7 @@ import { readdir, copyFile, readFile, writeFile, rename, stat, rm } from 'node:f
 import { join, resolve } from 'node:path'
 import { review } from '../lab/film_review.mjs'
 import { draftScript } from '../lab/film.mjs'
-import { resolveJob } from './options.mjs'
+import { resolveJob, tuned, voiceMessage } from './options.mjs'
 
 // Stop the entire isolated render group if the queue process disappears.
 if (process.send) process.on('disconnect', () => process.kill(-process.pid, 'SIGTERM')).channel.unref()
@@ -107,6 +107,7 @@ function requestRender(kind = 'render3d') {
   })
 }
 async function produce(job) {
+  if (job.mode !== 'script' && !tuned(job)) throw Error(voiceMessage)
   const cloud = job.worker === 'runpod'
   const portraitFiles = job.scene ? ['portrait.mp4', 'shots.json'] : ['portrait.mp4']
   const hybrid = cloud && job.voiceWorker === 'local'
@@ -164,20 +165,7 @@ async function produce(job) {
   const { portrait, engine, mouth } = await read('script.json')
   let duration
   if (job.mode !== 'script') {
-    if (cloud && !hybrid) {
-      await stage('cloud', async () => {
-        const names = [
-          'timing.json',
-          'voice.wav',
-          'narration.wav',
-          'narration.m4a',
-          ...(job.mode === 'video' ? ['film.mp4'] : []),
-        ]
-        if (await reuse(job.reuseAudio, names)) return 'cache'
-        await remote(job, { path, save, run, update })
-        await copyFile(path('narration.wav'), path('voice.wav'))
-      })
-    } else if (!hybrid || job.prepareOnly) {
+    if (!hybrid || job.prepareOnly) {
       update('Narrating', 4)
       await stage('audio', async () => {
         if (job.recordingFrom) {
@@ -190,7 +178,7 @@ async function produce(job) {
         if (await reuse(job.reuseAudio, ['timing.json', 'voice.wav', 'narration.wav', 'narration.m4a']))
           return 'cache'
         if (process.env.FEWZEN_POOL) return requestRender('voice')
-        await run(join(local, 'lab/venv/bin/python'), [
+        await run(join(local, 'matthew/ming/env/bin/python'), [
           '-u',
           'fewzen/lab/film_voice.py',
           path('script.json'),

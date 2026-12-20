@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check, keys } from './options.mjs'
+import { check, keys, generator } from './options.mjs'
 import { resolveSubmission } from './routing.mjs'
 
 export const timelineRendererVersion = 'production-v3'
@@ -171,7 +171,7 @@ function compileSection(raw, index, title, priority, getAsset, assets) {
     check(plain(raw.speech), 'Supply speech for avatar section ' + id)
     keys(raw.speech, ['text', 'delivery', 'takes', 'generator', 'mastering', 'language', 'pronunciation'])
     const spoken = text(raw.speech.text, productionLimits.maxTextCharacters, 'section speech')
-    const voice = { name: 'matthew' }
+    const voice = { name: 'matthew', generator }
     for (const key of ['delivery', 'takes', 'generator', 'mastering', 'language', 'pronunciation'])
       if (raw.speech[key] !== undefined) voice[key] = raw.speech[key]
     const { type: ignored, avatar: ignoredAvatar, ...view } = visual

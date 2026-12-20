@@ -3,15 +3,26 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-model=.fewzen-avatar/matthew/qwen-base
-pins=fewzen/lab/matthew.pins
-if [[ ! -x .fewzen-avatar/lab/venv/bin/python ]]; then
-  echo 'Run bash fewzen/lab/setup.sh to install the local audio environment first.' >&2
-  exit 1
+model=.fewzen-avatar/matthew/ming
+pins=fewzen/lab/ming.pins
+source_commit=c88c023ea6ccc08fd1e7a1d289cb6246c21deff1
+mkdir -p "$model/mac"
+if [[ ! -d "$model/source/.git" ]]; then
+  git clone https://github.com/inclusionAI/Ming-3.0-tts.git "$model/source"
 fi
-revision=$( .fewzen-avatar/lab/venv/bin/python -c 'import sys; sys.path.insert(0, "fewzen/lab"); from matthew import REVISION; print(REVISION)' )
-base=https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit/resolve/$revision
-mkdir -p "$model/speech_tokenizer"
+git -C "$model/source" checkout --detach "$source_commit"
+git -C "$model/source" diff --quiet "$source_commit" || { echo 'Check the Ming source checkout' >&2; exit 1; }
+[[ -x "$model/env/bin/python" ]] || uv venv --no-project --python 3.11 "$model/env"
+uv pip install --python "$model/env/bin/python" -r "$model/source/requirements.txt" \
+  huggingface_hub==0.36.2 numpy==2.2.6 onnxruntime==1.22.1 einops==0.8.1 'scipy<1.16' sentencepiece
+# MPS cannot add mixed BF16 and FP32 tensors here. Use FP32 for all Ming operations.
+for name in modeling_bailingmm.py ming_tts.py; do
+  sed -e 's/torch.bfloat16/torch.float32/g' \
+      -e "s/device_type='cuda', dtype=torch.float32/device_type='cpu', enabled=False/g" \
+      "$model/source/$name" > "$model/mac/$name"
+done
+revision=$(sed -n 's/^REVISION = "\(.*\)"/\1/p' fewzen/lab/matthew.py)
+base=https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5b/resolve/$revision
 while read -r digest name; do
   file=$model/$name
   if [[ -s "$file" ]] && echo "$digest  $file" | shasum -a 256 -c - >/dev/null; then
@@ -22,7 +33,7 @@ while read -r digest name; do
   echo "$digest  $file.part" | shasum -a 256 -c -
   mv "$file.part" "$file"
 done < "$pins"
-echo 'Matthew film voice model verified.'
+echo 'Ming 3.0 Tuned film voice verified.'
 
 # Direct phone timing for English films. Speech generation stays offline.
 phones=.fewzen-avatar/matthew/phones.onnx

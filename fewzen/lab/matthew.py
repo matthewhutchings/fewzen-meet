@@ -3,21 +3,25 @@
 from hashlib import sha256
 import json
 import os
+import random
+import re
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
 
 import numpy as np
-from voices import Kokoro, rate
+from voices import rate
 import delivery
 import greeting_check
-from phone_clock import MODEL, PhoneClock
+from phone_clock import PhoneClock
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".fewzen-avatar" / "matthew"
 DATA = ROOT / "matthew-ai-voice-training-upload"
-REVISION = "e7dd0585652209fa0d7783659aad4e8a324de11c"
-OMNI_REVISION = "6119f7072580cc30c3cbdf496269216b03ad9742"
+GENERATOR = "ming-tuned"
+REVISION = "ffd36ab5764c39c7e5565dfed66a3aeeced58ab9"
+MING = LOCAL / "ming"
 LANGUAGES = json.loads(Path(__file__).with_name("languages.json").read_text())
 DEFAULT_SEED = 217
 
@@ -86,8 +90,7 @@ def reference(data):
     manifest = data / "manifest.json"
     if not manifest.is_file():
         raise FileNotFoundError(
-            f"Matthew requires the approved local dataset at {data}. "
-            "Use --voice fable to render without it."
+            f"Matthew requires the approved local dataset at {data}."
         )
     clips = json.loads(manifest.read_text())
     matches = [c for c in clips if c["file"] == name]
@@ -104,104 +107,112 @@ def reference(data):
     return audio, text
 
 
+def speech_settings(speech):
+    settings = {"generator": GENERATOR, "delivery": "conversational", "takes": 1}
+    if speech is not None:
+        if not isinstance(speech, dict):
+            raise ValueError("Invalid speech settings")
+        settings.update(speech)
+    if (settings["generator"] != GENERATOR or settings["delivery"] != "conversational"
+            or type(settings["takes"]) is not int or settings["takes"] not in (1, 2, 3)):
+        raise ValueError("Only Ming 3.0 Tuned is enabled for Matthew narration")
+    return settings
+
+
+def ming_text(text):
+    # Keep human-readable captions. Only the synthesis input uses the native cue.
+    # Collapse a comma and ellipsis around the cue so Ming supplies the pause once.
+    text = re.sub(r",\s+um+(?:\.{3}|…)(?=\s)", " [Uhm]", text, flags=re.I)
+    return re.sub(r"(?<!\[)\bum+\b(?!\])", "[Uhm]", text, flags=re.I)
+
+
+def load_ming():
+    if not (MING / "model.safetensors").is_file() or not (MING / "mac/ming_tts.py").is_file():
+        raise FileNotFoundError("Ming 3.0 Tuned is required. Run bash fewzen/lab/setup-matthew.sh")
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false",
+                      PYTORCH_ENABLE_MPS_FALLBACK="1")
+    # Avoid shadowing Hugging Face accelerate with the lab's accelerate.py.
+    lab = str(Path(__file__).resolve().parent)
+    if lab in sys.path:
+        sys.path.remove(lab)
+        sys.path.append(lab)
+    sys.path[:0] = [str(MING / "mac"), str(MING / "source")]
+    import torch
+    from loguru import logger
+    from ming_tts import MingTTS
+
+    logger.disable("modeling_bailingmm")  # The upstream debug output includes the private prompt.
+    torch.set_num_threads(5)
+    return MingTTS(str(MING), device="mps", text_normalization=False, cache_prompts=False)
+
+
 class Matthew:
     def __init__(self, language="en", direct=False, speech=None):
-        self.speech = speech or {}
-        self.generator = self.speech.get("generator", "classic")
-        if self.generator not in ("classic", "voxcpm2", "omnivoice") or (
-            language != "en" and self.generator != "classic"
-        ):
-            raise ValueError("Unsupported Matthew voice generator for this language")
+        self.speech = speech_settings(speech)
+        self.generator = GENERATOR
+        if language not in LANGUAGES:
+            raise ValueError("Unsupported Ming language")
         self.selection = None
         self.language = language
         os.environ["HF_HUB_OFFLINE"] = "1"
         self.path, self.transcript = reference(DATA)
         self.digest = sha256(self.path.read_bytes()).hexdigest()
         self.model = None
-        self.guide = None
         self.clock = None
-        self.clock_version = "ctc-en-1" if direct and language == "en" and MODEL.is_file() else "guide"
+        self.clock_version = "ctc-en-1"
 
-    def speak(self, text, voice, speed, seed=DEFAULT_SEED, instruction=None):
+    def speak(self, text, voice, speed, seed=DEFAULT_SEED):
         self.selection = None
-        if self.generator == "voxcpm2":
-            style = self.speech["delivery"]
-            check_greeting = greeting_check.greeting(text)
-            count = self.speech["takes"]
-            seeds = [(seed + 104729 * i) % 2**32 for i in range(count)]
-            if check_greeting:
-                # Only use fallback seeds if no requested candidate passed.
-                seeds.extend(k for k in (405, 217, 831, 1009) if k not in seeds)
-                seeds = seeds[:count + 2]
-            candidates, rejected = [], []
-            for i, candidate in enumerate(seeds):
-                if i >= count and candidates:
-                    break
-                try:
-                    audio = self.take(text, candidate, instruction)
-                    paced = self.say(text, speed, candidate, audio) if check_greeting else None
-                except ValueError as exc:
-                    if i + 1 == len(seeds) and not candidates:
-                        raise
-                    print(f"Rejected take {i + 1}: {exc}", flush=True)
-                    continue
-                if check_greeting and not greeting_check.verify(text, paced):
-                    rejected.append(candidate)
-                    print(f"Rejected take {i + 1}: unclear greeting", flush=True)
-                    continue
-                candidates.append((delivery.score(audio, text, style), candidate, audio, paced))
-            if not candidates:
-                raise ValueError("Could not verify the greeting. Check the name or try another seed.")
-            _, seed, chosen, paced = max(candidates, key=lambda c: c[0])
-            self.selection = dict(seed=seed, scores=[dict(seed=k, score=v) for v, k, _, _ in candidates])
-            if check_greeting:
-                self.selection.update(greetingVerified=True, rejectedGreetings=rejected)
-            wave = paced if check_greeting else self.say(text, speed, seed, chosen)
-        else:
-            wave = self.say(text, speed, seed)
-        self.direct_timing = False
-        if self.clock_version == "ctc-en-1":
-            if self.clock is None:
-                self.clock = PhoneClock()
-            phones = self.clock.measure(wave)
-            if phones:
-                self.direct_timing = True
-                return wave, phones
-        if self.guide is None:
-            self.guide = Kokoro()
-        template, phones = self.guide.speak(
-            text,
-            "fable",
-            speed,
-            lang=LANGUAGES[self.language]["phonemes"],
-        )
-        return wave, align(template, phones, wave)
+        if voice != "matthew" or self.generator != GENERATOR:
+            raise ValueError("Only Ming 3.0 Tuned is enabled")
+        style = self.speech["delivery"]
+        check_greeting = self.language == "en" and greeting_check.greeting(text)
+        count = self.speech["takes"]
+        seeds = [(seed + 104729 * i) % 2**32 for i in range(count)]
+        if check_greeting:
+            # Only use fallback seeds if no requested candidate passed.
+            seeds.extend(k for k in (405, 217, 831, 1009) if k not in seeds)
+            seeds = seeds[:count + 2]
+        candidates, rejected = [], []
+        for i, candidate in enumerate(seeds):
+            if i >= count and candidates:
+                break
+            try:
+                audio = self.take(text, candidate)
+                paced = self.say(text, speed, candidate, audio) if check_greeting else None
+            except ValueError as exc:
+                if i + 1 == len(seeds) and not candidates:
+                    raise
+                print(f"Rejected take {i + 1}: {exc}", flush=True)
+                continue
+            if check_greeting and not greeting_check.verify(text, paced):
+                rejected.append(candidate)
+                print(f"Rejected take {i + 1}: unclear greeting", flush=True)
+                continue
+            candidates.append((delivery.score(audio, text, style), candidate, audio, paced))
+        if not candidates:
+            raise ValueError("Could not verify the greeting. Check the name or try another seed.")
+        _, seed, chosen, paced = max(candidates, key=lambda c: c[0])
+        self.selection = dict(seed=seed, scores=[dict(seed=k, score=v) for v, k, _, _ in candidates])
+        if check_greeting:
+            self.selection.update(greetingVerified=True, rejectedGreetings=rejected)
+        wave = paced if check_greeting else self.say(text, speed, seed, chosen)
+        if self.clock is None:
+            self.clock = PhoneClock()
+        phones = self.clock.measure(wave)
+        if not phones:
+            raise ValueError("Could not measure Ming phone timings")
+        self.direct_timing = True
+        return wave, phones
 
-    def take(self, text, seed=DEFAULT_SEED, instruction=None):
-        """Keep accepted sentence takes bit-identical across re-edits and renders."""
+    def take(self, text, seed=DEFAULT_SEED):
         import soundfile as sf
 
-        qwen = LANGUAGES[self.language].get("qwen")
-        vox = self.generator == "voxcpm2"
-        if self.generator != "classic":
-            qwen = None
-        if vox:
-            settings = dict(text=text, instruct=instruction, max_tokens=min(512, 80 + 2 * len(text)))
-        elif qwen:
-            settings = dict(
-                text=text,
-                ref_text=self.transcript if self.language == "en" else None,
-                lang_code=qwen,
-                temperature=0.72,
-                max_tokens=min(512, 60 + 2 * len(text)),
-            )
-        else:
-            settings = dict(
-                text=text, ref_text=self.transcript, lang_code=self.language
-            )
-        revision = delivery.VOX_REVISION if vox else (REVISION if qwen else OMNI_REVISION)
-        key = json.dumps([revision, self.digest, settings, seed], sort_keys=True)
-        cache = LOCAL / "takes"
+        settings = dict(task="BASIC", controls={"speed": "中速"},
+                        language_id=LANGUAGES[self.language]["ming"], text=ming_text(text) if self.language == "en" else text,
+                        prompt_text=self.transcript, use_spk_emb=True, raw_text=True)
+        key = json.dumps([GENERATOR, REVISION, self.digest, settings, seed], sort_keys=True)
+        cache = LOCAL / "takes" / GENERATOR
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         dest = cache / (sha256(key.encode()).hexdigest() + ".wav")
         if dest.exists():
@@ -210,40 +221,24 @@ class Matthew:
                 raise ValueError(f"Invalid cached line in {dest}")
             return wave
 
-        import mlx.core as mx
-        from mlx_audio.tts.utils import load_model
-
         if self.model is None:
-            weights = LOCAL / ("qwen-base" if qwen else "omnivoice")
-            if vox:
-                weights = LOCAL / "voxcpm2-8bit"
-            if not (weights / "model.safetensors").is_file():
-                installer = "setup-matthew.sh" if qwen else "setup-omnivoice.sh"
-                if vox:
-                    installer = "setup-voxcpm2.sh"
-                raise FileNotFoundError(f"Run bash fewzen/lab/{installer}")
-            self.model = load_model(str(weights))
-            if self.model.sample_rate != (48000 if vox else rate) or (
-                qwen and not self.model.speech_tokenizer.has_encoder
-            ):
-                raise ValueError(
-                    "Check the 24 kHz Matthew voice model and reference encoder"
-                )
-        mx.random.seed(seed)
-        if vox:
-            wave = delivery.synthesize(self.model, settings, self.path)
-        else:
-            chunks = self.model.generate(
-                **settings, ref_audio=str(self.path), verbose=False
-            )
-            wave = np.concatenate(
-                [np.asarray(c.audio, dtype="f").reshape(-1) for c in chunks]
-            )
+            self.model = load_ming()
+        import torch
+        from scipy.signal import resample_poly
+        from math import gcd
+
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        random.seed(seed)
+        with torch.inference_mode():
+            waveform = self.model.synthesize(prompt_wav_path=str(self.path), **settings)
+        raw = waveform.detach().cpu().float().numpy().reshape(-1)
+        sr = self.model.sample_rate
+        factor = gcd(rate, sr)
+        wave = resample_poly(raw, rate // factor, sr // factor).astype("f")
         if (
             not np.isfinite(wave).all()
-            or not rate // 4
-            <= len(wave)
-            < (settings.get("max_tokens", 721) - 1) * rate / 12
+            or not rate // 4 <= len(wave) < 60 * rate
             or abs(wave).max() < 0.009
         ):
             raise ValueError(

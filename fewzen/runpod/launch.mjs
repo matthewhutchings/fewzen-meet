@@ -104,10 +104,12 @@ try {
   if (batch) run('pro-trial')
   if (batch && existsSync(dir + '/deepseek.env')) run('deepseek')
   await waitFor("grep -q '^DONE' /tmp/setup.log && echo READY", 600000)
-  run('engine')
+  if (!batch) run('engine')
   run('serve')
   await waitFor(
-    "grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && grep -q 'Uvicorn running' /tmp/engine.log && echo READY",
+    batch
+      ? "grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && echo READY"
+      : "grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && grep -q 'Uvicorn running' /tmp/engine.log && echo READY",
     240000,
   )
   if (batch) await waitFor('test -f /tmp/pro/ready && echo READY', 600000)

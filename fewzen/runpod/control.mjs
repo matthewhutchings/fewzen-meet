@@ -95,10 +95,9 @@ if (action === 'code') {
       'runpod/jobs.py',
       'runpod/studio.py',
       'runpod/wide.py',
-      'runpod/narrator.py',
       'runpod/render.mjs',
       'runpod/index.html',
-      'runpod/engine.py',
+      ...(batch ? [] : ['runpod/engine.py']),
       'runpod/bridge.mjs',
       'v3/fewzen.mjs',
     ],
@@ -141,6 +140,7 @@ if (action === 'status') {
   console.log(p.status, p.cost, p.dataCenterId, p.stopAt)
 }
 if (action === 'engine') {
+  if (batch) throw Error('Queue pods only accept local Ming Tuned narration')
   await put(read('fewzen/runpod/engine.py'), 'engine.py')
   await run(
     "nohup bash -c 'cd /tmp; until test -s app/ref.txt; do sleep 2; done; cd app; python -u /tmp/engine.py' </dev/null >/tmp/engine.log 2>&1 &",
@@ -225,7 +225,7 @@ if (action === 'pro-trial') {
   await run(
     'umask 077; mkdir -p /tmp/pro; cd /tmp/pro && tar xzf /tmp/pro-trial.tgz && mv /tmp/weights.pins . && (nohup bash prepare-studio.sh </dev/null >/tmp/studio-install.log 2>&1 &)',
   )
-  console.log('Preparing neural models. GET /jobs will report studio=true when available.')
+  console.log('Preparing neural models. GET /jobs will report wide=true when available.')
 }
 if (action === 'pro-result') {
   for (const file of process.argv.slice(3)) {

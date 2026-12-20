@@ -10,7 +10,7 @@ python - <<'PY'
 from huggingface_hub import snapshot_download
 from pathlib import Path
 for name in ['Qwen/Qwen3-TTS-12Hz-0.6B-Base','Qwen/Qwen3-4B-Instruct-2507','Systran/faster-whisper-small.en']:
-    if Path('/tmp/batch').exists() and 'TTS' not in name:continue
+    if Path('/tmp/batch').exists(): break
     snapshot_download(name,ignore_patterns=['*.onnx','*.gguf','*.pt','*.h5','*.msgpack'])
 PY
 wait "$browser"

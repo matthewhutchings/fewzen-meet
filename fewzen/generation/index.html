@@ -341,9 +341,8 @@
           <div class="pair">
             <label
               >Worker<select id="worker">
-                <option value="hybrid" selected>Mac voice · RunPod video</option>
+                <option value="hybrid" selected>Ming Tuned · RunPod video</option>
                 <option value="local">Local · Mac</option>
-                <option value="runpod">Cloud · RunPod</option>
               </select></label
             ><label
               >Generate<select id="mode">
@@ -392,12 +391,6 @@
             >
           </div>
           <div id="cloudFields" hidden>
-            <label id="profileRow"
-              >Cloud video<select id="cloudProfile">
-                <option value="wide">Neural wide · 1080p30</option>
-                <option value="studio">Neural square · 512px / 25 fps</option>
-              </select></label
-            >
             <label id="framingRow"
               >Framing<select id="framing">
                 <option value="medium">Medium</option>
@@ -429,25 +422,13 @@
               <label>Voice<input readonly value="Matthew" /></label
               ><label>Language<select id="language"></select></label>
               <label
-                >Voice engine<select id="generator">
-                  <option value="voxcpm2">VoxCPM2</option>
-                  <option value="classic">Classic · automatic by language</option>
-                  <option value="omnivoice">OmniVoice</option>
-                </select></label
-              >
+                >Voice engine<input readonly value="Ming 3.0 Tuned" /></label>
               <label
                 >Audio mastering<select id="mastering">
-                  <option value="">Automatic · warm for Take A</option>
+                  <option value="">Automatic · warm</option>
                   <option value="warm">Warm · fuller voice</option>
                   <option value="standard">Standard · original mix</option>
                   <option value="studio">Studio · clearer speech</option>
-                </select></label
-              >
-              <label
-                >Delivery<select id="delivery">
-                  <option value="conversational">Conversational · Take A</option>
-                  <option value="presenter">Presenter</option>
-                  <option value="storytelling">Storytelling</option>
                 </select></label
               >
               <label
@@ -594,21 +575,12 @@
       change()
       $('room').closest('label').hidden = three
     }
-    function speechOptions() {
-      const english = $('language').value === 'en'
-      $('generator').disabled = !english
-      $('generator').value = english ? englishChoice : 'classic'
-      $('delivery').disabled = $('takes').disabled = !english || englishChoice !== 'voxcpm2'
-    }
-    let englishChoice
     function preset() {
       $('quality3d').value = caps.presets[$('preset').value].quality ?? 'standard'
       for (const k of fields) $(k).value = caps.presets[$('preset').value][k]
-      speechOptions()
       profile()
     }
     const hybrid = () => $('worker').value === 'hybrid'
-    const remote = () => $('worker').value === 'runpod'
     let catalogue = []
     function selectScene() {
       const scene = $('scene').value,
@@ -660,15 +632,9 @@
     function workerOptions() {
       const scene = hybrid() && $('scene').value
       for (const id of ['neuralBackground', 'neuralTracking']) $(id).closest('label').hidden = !!scene
-      const cloud = remote(),
-        wide = $('cloudProfile').value === 'wide'
-      $('mode').querySelector('[value=script]').disabled = cloud
-      $('source').querySelector('[value=brief]').disabled = cloud
-      if (cloud && $('mode').value === 'script') $('mode').value = 'video'
-      if (cloud && $('source').value === 'brief') $('source').value = 'text'
       const video = $('mode').value === 'video'
       $('hybridFields').hidden = !hybrid() || !video
-      $('cloudFields').hidden = !cloud && !(hybrid() && video)
+      $('cloudFields').hidden = !(hybrid() && video)
       for (const id of ['portrait', 'engine', 'mouth', 'camera', 'encoder', 'quality3d'])
         $(id).closest('label').hidden =
           hybrid() ||
@@ -678,41 +644,22 @@
         ? !!scene || !video || $('neuralBackground').value === 'transparent'
         : $('engine').value === '3d'
       $('room').closest('label').hidden = $('room').disabled
-      $('presetRow').hidden = cloud || hybrid()
-      $('profileRow').hidden = hybrid() || $('mode').value !== 'video'
-      $('framingRow').hidden = $('mode').value !== 'video' || (!hybrid() && !wide)
+      $('presetRow').hidden = hybrid()
+      $('framingRow').hidden = !video
       $('cloudNote').textContent = scene
         ? 'RunPod animates the face and shoulders from a cropped photo. The full set stays in place. Auto changes angle on clips of 5 seconds or longer. Copy to RunPod applies this scene to saved audio.'
-        : hybrid()
-          ? 'Mac narration goes to RunPod for a 640px portrait. This Mac finishes the 1080p30 video. Camera moves change framing only.'
-          : 'Matthew · English. ' +
-            ($('mode').value === 'video' && wide
-              ? '640px neural render enlarged to 1080p with motion interpolation. '
-              : '') +
-            'Scripts go to RunPod. Completed files stay on this Mac.'
+        : 'Ming 3.0 Tuned generates narration on this Mac. RunPod animates the portrait and the Mac finishes the 1080p30 video.'
       change()
     }
-    for (const id of ['worker', 'mode', 'cloudProfile', 'neuralBackground']) $(id).onchange = workerOptions
+    for (const id of ['worker', 'mode', 'neuralBackground']) $(id).onchange = workerOptions
     function request() {
-      if (remote()) {
-        const obj = { worker: 'runpod', mode: $('mode').value, priority: $('priority').value }
-        if (obj.mode === 'video') {
-          obj.profile = $('cloudProfile').value
-          if (obj.profile === 'wide') obj.framing = $('framing').value
-        }
-        if ($('title').value.trim()) obj.title = $('title').value.trim()
-        if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
-        return obj
-      }
       const obj = {
         worker: 'local',
         preset: $('preset').value,
         voice: {
           ...($('mastering').value ? { mastering: $('mastering').value } : {}),
-          generator: $('generator').value,
-          ...($('generator').value === 'voxcpm2'
-            ? { delivery: $('delivery').value, takes: +$('takes').value }
-            : {}),
+          generator: caps.englishGenerator,
+          takes: +$('takes').value,
         },
         mode: $('mode').value,
         priority: $('priority').value,
@@ -774,12 +721,10 @@
         } catch {}
       }
       $('simple').hidden = $('schedule').hidden = json
-      $('settings').hidden = json || remote()
+      $('settings').hidden = json
       $('content').classList.toggle('json', json)
       $('hint').textContent = json
         ? 'Edit the entire request, including individual line cues.'
-        : remote()
-          ? 'Up to 3,000 characters. Neural takes split at 260 characters. Each new line starts a take.'
           : mode === 'brief'
             ? 'Uses the local service catalogue and Ollama.'
             : hybrid() || $('engine').value === '3d'
@@ -790,12 +735,8 @@
       if (json && previous !== 'json') {
         const obj = request(),
           text = $('content').value.trim()
-        if (remote() || ((hybrid() || obj.voice?.delivery === 'conversational') && previous !== 'brief')) obj.text = text || 'Your first line.'
-        else if (previous === 'brief') obj.brief = text
-        else
-          obj.lines = (text || 'Your first line.')
-            .split(/\n+/)
-            .map((line) => ({ line, cue: 'explain', pace: 1, pause: 650 }))
+        if (previous === 'brief') obj.brief = text
+        else obj.text = text || 'Your first line.'
         $('content').value = JSON.stringify(obj, null, 2)
       }
       previous = mode
@@ -824,7 +765,7 @@
         const mode = $('source').value
         const obj =
           mode === 'json' ? JSON.parse($('content').value) : { ...request(), [mode]: $('content').value }
-        if (mode !== 'json' && !remote() && !$('room').disabled && $('room').files.length)
+        if (mode !== 'json' && !$('room').disabled && $('room').files.length)
           obj.room = (await api('/v1/assets', $('room').files[0])).id
         await api('/v1/generations', obj)
         $('content').value = ''
@@ -888,9 +829,9 @@
         ),
       )
       const details = [
-        j.speech?.delivery
-          ? 'VoxCPM2 · ' + j.speech.delivery + (j.speech.takes > 1 ? ' · best of ' + j.speech.takes : '')
-          : j.speech?.generator,
+        j.speech?.generator === 'ming-tuned'
+          ? 'Ming 3.0 Tuned' + (j.speech.takes > 1 ? ' · best of ' + j.speech.takes : '')
+          : j.speech?.generator ? 'Archived · ' + j.speech.generator : '',
         j.renderFps ? Number(j.renderFps).toFixed(1) + ' fps' : '',
         ...Object.entries(j.timings ?? {})
           .filter(([k]) => k !== 'draft')
@@ -980,8 +921,8 @@
         button('Pause', 'pause')
       }
       const disabled3d = j.mode === 'video' && j.engine === '3d'
-      if (!disabled3d && j.status === 'paused') button('Resume', 'resume')
-      if (!disabled3d && ['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
+      if (!disabled3d && j.canRun && j.status === 'paused') button('Resume', 'resume')
+      if (!disabled3d && j.canRun && ['failed', 'cancelled'].includes(j.status)) button('Retry', 'retry')
       if (['running', 'queued', 'paused'].includes(j.status)) button('Cancel', 'cancel')
       if (j.status === 'completed' && j.canReuseRecording) button('Copy to RunPod', 'recording-copy')
       if (!disabled3d) button('Edit copy', 'input')
@@ -1094,12 +1035,6 @@
       }
       $('camera').onchange = cameraOptions
       $('engine').onchange = profile
-      englishChoice = caps.englishGenerator
-      $('language').onchange = speechOptions
-      $('generator').onchange = () => {
-        englishChoice = $('generator').value
-        speechOptions()
-      }
       $('preset').onchange = preset
       preset()
       workerOptions()

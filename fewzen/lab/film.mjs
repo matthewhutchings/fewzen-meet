@@ -117,9 +117,9 @@ function run(exe,args){
 }
 // Keep personal voice selection local to this machine and to scripted films.
 // Save the resolved choices so opening an existing script reproduces its take.
-const defaults={voice:'fable',portrait:'business',mouth:'restrained',engine:'detail'}
+const defaults={voice:'matthew',portrait:'business',mouth:'restrained',engine:'detail'}
 export const choices={
-  voice:['matthew','george','daniel','fable','lewis','bella'],
+  voice:['matthew'],
   portrait:['business','studio','relaxed'],mouth:['restrained','stable'],engine:['detail','live']
 }
 
@@ -173,6 +173,9 @@ async function main(args){
   if(!script?.lines?.length||!Array.isArray(script.lines)||script.lines.some(l=>typeof l?.line!=='string'))
     throw Error('Expected a script with spoken lines')
   script=filmSettings(script,opt,preferred)
+  if(script.speech?.generator!==undefined && script.speech.generator!=='ming-tuned')
+    throw Error('Only Ming 3.0 Tuned is enabled for films')
+  script.speech={...script.speech,generator:'ming-tuned'}
   const {portrait,mouth,engine}=script
   console.log('Film · '+[portrait,script.voice,mouth,engine].join(' · '))
   const collection=join(local,'films')
@@ -183,7 +186,7 @@ async function main(args){
   console.log('Script · '+file)
   console.log(script.lines.map(l=>l.line).join('\n'))
   if(opt['draft-only'])return
-  const voice=join(local,'lab/venv/bin/python')
+  const voice=join(local,'matthew/ming/env/bin/python')
   const py=join(local,'env/bin/python')
   await run(voice,['fewzen/lab/film_voice.py',file,folder])
   console.log('Narration · '+join(folder,'narration.wav'))

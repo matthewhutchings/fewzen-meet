@@ -2,21 +2,6 @@
 import re
 import numpy as np
 
-VOX_REVISION = "d52725898a0675703f7f9ddc5a4d1a3cdbb99032"
-STYLES = {
-    "conversational": "British English. Relaxed, warm, curious. Speaking quietly to one friend, pause to let the question land, with a small smile at the end.",
-    "presenter": "British English. Confident, engaging presenter. Clear, measured speech, emphasise the key phrase and let the sentence settle.",
-    "storytelling": "British English. Intimate storytelling. Reflective and expressive, vary the pace, pause before a discovery, then gently lift the energy.",
-}
-
-
-def direction(style, item, override="automatic"):
-    mood = override if override != "automatic" else item.get("emotion", "neutral")
-    if mood == "neutral":
-        mood = {"invite": "warmth", "promise": "confidence", "assure": "reassurance",
-                "question": "curiosity"}.get(item.get("cue"))
-    return STYLES[style] + (f" Convey subtle {mood}." if mood and mood != "neutral" else "")
-
 
 def levels(wave):
     frames = wave[:len(wave) // 480 * 480].reshape(-1, 480)
@@ -46,17 +31,3 @@ def score(wave, text, style):
     dynamics = min(1, float(np.std(voiced) / np.mean(voiced)))
     return round(float(0.45 * dynamics - pace - 2 * max(0, 0.54 - len(voiced) / len(rms))
                        - 12 * np.mean(np.abs(wave) >= 0.999)), 5)
-
-
-def synthesize(model, settings, reference):
-    from scipy.signal import resample_poly
-
-    chunks = list(model.generate(**settings, ref_audio=str(reference)))
-    if not chunks:
-        raise ValueError("Empty VoxCPM2 take")
-    wave = np.concatenate([np.asarray(c.audio, dtype="f").reshape(-1) for c in chunks])
-    sr = chunks[0].sample_rate
-    patch = model.patch_size * model.audio_vae.decode_chunk_size
-    if len(wave) >= (settings["max_tokens"] - 1) * patch:
-        raise ValueError("Truncated VoxCPM2 take")
-    return resample_poly(wave, 24000, sr).astype("f")

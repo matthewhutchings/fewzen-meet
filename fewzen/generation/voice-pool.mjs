@@ -20,7 +20,7 @@ export function voicePool() {
   }
   function start() {
     const { PATH, HOME, TMPDIR, LANG, USER } = process.env
-    const proc = spawn(resolve('.fewzen-avatar/lab/venv/bin/python'), ['-u', 'fewzen/lab/queue_voice.py'], {
+    const proc = spawn(resolve('.fewzen-avatar/matthew/ming/env/bin/python'), ['-u', 'fewzen/lab/queue_voice.py'], {
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       env: { PATH, HOME, TMPDIR, LANG, USER },

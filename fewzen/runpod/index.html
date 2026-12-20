@@ -214,23 +214,8 @@
     ><button id="batch" aria-pressed="false">Video generation</button>
   </nav>
   <main id="studio" hidden>
-    <form id="create">
-      <label for="copy"><b>Matthew’s script</b> · English</label>
-      <textarea id="copy" maxlength="3000" required placeholder="Paste your script here…"></textarea>
-      <nav>
-        <select id="format" aria-label="Output">
-          <option id="wide" value="wide" hidden>Neural wide · 1080p30 upscaled · 260 characters</option>
-          <option id="neural" value="studio" hidden>
-            Neural trial · 512 × 512 / 25 fps · 260 characters
-          </option>
-          <option value="voice">Voice only · WAV</option></select
-        ><select hidden id="zoom" aria-label="Framing">
-          <option value="1.12">Medium</option>
-          <option value="1.27">Closer</option>
-          <option value="1">Wider</option></select
-        ><button id="enqueue">Add to queue</button><small id="notice" role="status"></small>
-      </nav>
-    </form>
+    <p>Submit scripts in Generation Studio on the Mac. Ming 3.0 Tuned prepares the narration there.</p>
+    <small id="notice" role="status"></small>
     <p>
       One job runs at a time. Calls are unavailable while generating. Download your files before the pod stops
       or the server restarts.
@@ -390,46 +375,18 @@
       refreshing = true
       try {
         const state = await (await request()).json()
-        $('wide').hidden = !state.wide
-        $('neural').hidden = !state.studio
-        if ($('format').selectedOptions[0]?.hidden)
-          $('format').value = state.wide ? 'wide' : state.studio ? 'studio' : 'voice'
-        $('format').onchange()
-        $('enqueue').disabled = state.live
         $('go').disabled = state.busy || !window.VideoDecoder
         $('go').textContent = state.busy ? 'Generating · please wait' : 'Start conversation'
         const snapshot = JSON.stringify(state)
         if (snapshot === previous) return
         $('list').replaceChildren(...state.jobs.map(row))
         if (!state.jobs.length)
-          $('list').textContent = state.live ? 'End your conversation to generate.' : 'No jobs yet.'
+          $('list').textContent = 'No jobs yet.'
         previous = snapshot
       } catch (e) {
         $('notice').textContent = e.message
       } finally {
         refreshing = false
-      }
-    }
-    $('format').onchange = () => {
-      $('zoom').hidden = $('format').value !== 'wide'
-    }
-    $('create').onsubmit = async (e) => {
-      e.preventDefault()
-      $('enqueue').disabled = true
-      try {
-        await request('', 'POST', {
-          text: $('copy').value,
-          video: $('format').value !== 'voice',
-          profile: ['studio', 'wide'].includes($('format').value) ? $('format').value : 'classic',
-          zoom: Number($('zoom').value),
-        })
-        $('notice').textContent = 'Added to queue'
-        $('copy').value = ''
-      } catch (e) {
-        $('notice').textContent = e.message
-      } finally {
-        $('enqueue').disabled = false
-        await refresh()
       }
     }
     refresh()

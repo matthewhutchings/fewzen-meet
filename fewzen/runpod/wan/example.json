@@ -1,0 +1,14 @@
+{
+  "image": "executive",
+  "audio": "plan",
+  "name": "desk",
+  "seed": 621,
+  "steps": 5,
+  "width": 960,
+  "height": 544,
+  "length": 77,
+  "prompts": [
+    "Locked camera, realistic office interview. The same young British man sits in a dark suit at the desk, making calm direct eye contact with the lens. He speaks clearly and invites the viewer to try something. His hand on the right of the frame briefly opens in a relaxed inviting gesture at chest level and returns toward the desk. The other hand rests on the notebook. He breathes, blinks once, and slightly inclines his head as he explains. Candid live action, sharp detailed eyes, natural skin and teeth. Fixed warm daylight.",
+    "The same uninterrupted static shot. The same man continues looking into the lens and speaking clearly about dividing up the time. He makes a couple of small deliberate beats with his hand as he lists the final two points, then lets the hand settle on the desk with a gentle confident smile. His shoulders follow the movement. Relaxed fingers and wrists, natural blink and lifelike speech. Steady camera and lighting, realistic office, natural skin and detailed eyes."
+  ]
+}

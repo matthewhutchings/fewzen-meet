@@ -45,7 +45,7 @@ test('agent guide examples match queue routing and GPU management stays opt-in',
         id,
         status: 'completed',
         result: { files: { audio: 'narration.wav', timing: 'timing.json' } },
-        job: { script: { language: 'en', title: 'Fixture' } },
+        job: { speech: { generator: 'ming-tuned' }, script: { voice: 'matthew', language: 'en', title: 'Fixture' } },
       }))
       assert.equal(job.camera, 'cinematic')
       assert.equal(job.recordingFrom, body.recordingFrom)
@@ -65,7 +65,7 @@ test('agent guide examples match queue routing and GPU management stays opt-in',
     ['video', 'runpod', 'local', 'neural'],
     ['audio', 'local', 'local', 'detail'],
     ['video', 'local', 'local', 'detail'],
-    ['video', 'runpod', 'runpod', 'neural'],
+    ['video', 'runpod', 'local', 'neural'],
     ['script', 'local', 'local', 'detail'],
     ['script', 'local', 'local', 'detail'],
   ])

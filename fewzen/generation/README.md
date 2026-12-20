@@ -4,7 +4,7 @@
 
 From the repository root, run `./Fewzen.command --generation` and open [Generation studio](http://127.0.0.1:8791/). Keep the process running. Stop with Ctrl+C. Start it again to resume interrupted work. Set `FEWZEN_GENERATION_PORT` to change the port.
 
-This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Audio and video use the two existing [film environments](../lab/README.md). Script-only jobs using supplied lines require no models. Briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
+This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Install Ming with `bash fewzen/lab/setup-matthew.sh` and use the existing [film environments](../lab/README.md) for video. Script-only jobs using supplied lines require no models. Briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
 
 ## Dashboard
 
@@ -14,11 +14,11 @@ Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. 
 
 ## Choosing a worker
 
-3D rendering is disabled in the API. Choose neural video on RunPod or Detail and Live on the Mac. Classic cloud audio is still available.
+3D rendering is disabled in the API. Choose neural video on RunPod or Detail and Live on the Mac. All narration uses Ming 3.0 Tuned on the Mac.
 
-The default for new plain video scripts is **Mac voice · RunPod video**. The other choices are **Local · Mac** and **Cloud · RunPod**. All use the same history, batches, progress, cancellation, retries, scheduling and downloads. Keep this Mac awake and Generation Studio running for dispatch, file collection and idle shutdown. The cloud queue has one GPU slot independent of the Mac workers. A queued cloud job never starts a paid GPU or switches to local automatically.
+The default for new plain video scripts is **Ming Tuned · RunPod video**. The other choice is **Local · Mac**. Both use the same history, batches, progress, cancellation, retries, scheduling and downloads. Keep this Mac awake and Generation Studio running for dispatch, file collection and idle shutdown. The cloud queue has one GPU slot independent of the Mac workers. A queued cloud job never starts a paid GPU or switches to local automatically.
 
-On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the model assets and voice reference and sends either the prepared narration (hybrid) or the script (cloud speech) to it. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. An explicit `keepWarm: true` on the start request disables this idle timeout for that allocation only. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
+On the Mac, open [Generation studio](http://127.0.0.1:8791/) and press **Start GPU**. Choose 30, 60 or 120 minutes including setup. The launcher requires `RUNPOD_API_KEY` in the repository .env and the [RunPod assets](../runpod/README.md). It creates a dedicated queue pod, uploads the avatar assets and sends the prepared narration for animation. Live calls use a separate pod. Allow several minutes for startup. The GPU rate limit is $0.89/hour. Stop an idle GPU manually or let Studio terminate it after five idle minutes. An explicit `keepWarm: true` on the start request disables this idle timeout for that allocation only. RunPod's time limit can interrupt an active take. Start another session and retry to reuse finished takes.
 
 The unauthenticated LAN API is for a trusted network only. LAN clients can use an allocated GPU. Only loopback can start or stop it. Keep .fewzen-avatar/cloud-queue private. GPU controls accept JSON POST /v1/cloud/start with `{"hours":0.5}` or /v1/cloud/stop with `{}`. GET /v1/cloud reports status.
 
@@ -35,7 +35,7 @@ A plain video request prepares speech immediately on the Mac, even when RunPod i
 {
   "videoWorker": "runpod",
   "voiceWorker": "local",
-  "voice": {"generator":"voxcpm2","delivery":"conversational","takes":2,"mastering":"studio"},
+  "voice": {"generator":"ming-tuned","delivery":"conversational","takes":2,"mastering":"studio"},
   "camera": {"style":"cinematic","movement":"slow-push","tracking":true,"framing":"medium"},
   "background": {"type":"office"},
   "lines": [{"line":"Welcome to Fewzen.","pace":0.94,"pause":550}]
@@ -58,15 +58,9 @@ Click **Copy to RunPod** on a completed card and review the JSON before submitti
 
 Send that body to `POST /v1/generations`. Omit text and voice options when reusing a recording. Alternatively, `GET /v1/generations/{id}/recording-copy` returns a suggested body without queuing it. Retry resumes the same failed or cancelled job on its original worker.
 
-### Cloud speech and video
+### Archived recordings
 
-For backwards compatibility, explicit `"worker":"runpod"` alone selects cloud speech as well. Set `"voiceWorker":"local"` to override it on wide video. Cloud supports English Matthew with plain text or plain line objects, up to 3,000 characters and 30 takes. Newlines start takes. Neural takes split at 260 characters and classic takes at 600. Cuts may be visible between takes. Briefs, script-only output, advanced motion and local voice settings require Local. Unsupported combinations return 422.
-
-| Cloud selection | Output |
-|---|---|
-| `profile: "wide"` (default) | Neural 640px face composited and interpolated to 1080p30. Use wide, medium or close framing |
-| `profile: "studio"` | Neural 512×512 at 25 fps |
-| `mode: "audio"` | Voice only, omit profile |
+Only Ming Tuned jobs can supply recordings for a new render. To use older material, submit the text with a new idempotency key. Previous outputs stay available for download. Older queued narrations pause on startup. Cloud speech requests and legacy voice selectors return HTTP 422.
 
 ## Queue performance
 
@@ -85,7 +79,7 @@ The queue keeps a local speech process warm for up to five minutes. The speech p
 <details>
 <summary>3D reference for offline development only</summary>
 
-The API rejects 3D video requests, including the historical examples below. Existing recordings can be reused in neural videos.
+The API rejects 3D video requests, including the historical examples below. Only Ming Tuned recordings can be reused in neural videos.
 
 Use **Matthew 3D** in the dashboard or send `"engine":"3d"`. The default preset for other requests is unchanged. Install the [3D lab](../three/README.md) on the renderer Mac. It uses Chrome with Metal and WebCodecs hardware H.264, FFmpeg and the local Business model. Clients only need HTTP access to the queue.
 
@@ -201,19 +195,8 @@ Set `language` at the top level or in `voice`. The nested setting wins. Send tra
 |---|---|---|
 | English | `en` | `matthew-business` |
 | Spanish | `es` | `matthew-spanish` |
-| Italian | `it` | `matthew-italian` |
 | German | `de` | `matthew-german` |
 | French | `fr` | `matthew-french` |
-| Dutch | `nl` | `matthew-dutch` |
-| Polish | `pl` | `matthew-polish` |
-| Brazilian Portuguese | `pt-BR` | `matthew-brazilian-portuguese` |
-| Swedish | `sv` | `matthew-swedish` |
-
-```json
-{"mode":"audio","language":"pt-BR","text":"A gente pode remarcar a reunião para sexta-feira?"}
-```
-
-The API normalises `pt`, `pt-br` and `pt_BR` to `pt-BR`. Brazilian Portuguese uses a Brazilian phoneme guide and Qwen’s general Portuguese voice setting. Accent can vary. Dutch, Polish and Swedish use the same Matthew reference with OmniVoice. Install those additional local weights once with `bash fewzen/lab/setup-omnivoice.sh` after setting up the film audio environment. The remaining languages use `bash fewzen/lab/setup-matthew.sh`. Scripts and captions retain the requested text.
 
 ## Calling the service
 
@@ -312,7 +295,7 @@ Positions are `top-left`, `top-center`, `top-right`, `middle-left`, `center`,
 `audio.music` takes an audio `asset`, `gain` in dB, `duck`, `loop` and
 `fadeIn`/`fadeOut` seconds. Ducking lowers music while speech is present. Add up
 to 30 `audio.effects`, each with `asset`, `at` in timeline seconds and `gain`.
-Avatar speech uses the current Warm Take A default unless `speech.mastering`
+Avatar speech uses the current warm Ming Tuned default unless `speech.mastering`
 overrides it.
 
 `thumbnail` can choose `sectionId` and `at` seconds inside that section. It
@@ -391,34 +374,18 @@ video soundtracks. The separate voice.wav animation track is unchanged.
 
 ### Matthew delivery
 
-Install the pinned English model with `bash fewzen/lab/setup-voxcpm2.sh` and restart the queue.
-When installed, new English jobs default to VoxCPM2, conversational delivery and a single take.
-Check `GET /v1/capabilities` for `englishGenerator`. Older queued jobs retain their original route.
-Other languages keep their existing Qwen or OmniVoice mapping.
+Install the pinned Ming 3.0 0.5B model with `bash fewzen/lab/setup-matthew.sh` and restart the queue. The Mac uses FP32 to avoid mixed-precision errors on Metal. The benchmark used the same weights on a 4090 in BF16. Results may differ across devices. The only generator is `ming-tuned`. It uses Matthew clip 013, the matching transcript and speaker embedding, BASIC medium speed and conversational delivery. Write “um” where the speaker genuinely hesitates. A native hesitation cue goes to the model, preserving the original captions.
 
-```json
-{
-  "videoWorker": "runpod", "voiceWorker": "local",
-  "voice": { "generator": "voxcpm2", "delivery": "storytelling", "takes": 3 },
-  "lines": [{ "line": "It's Friday afternoon. What's changed since Monday?", "cue": "question" }]
-}
-```
-
-Choose conversational, presenter or storytelling. For a brief this also guides local drafting.
-Take A is the default conversational VoxCPM2 delivery for local English audio, Detail, Live and neural video with local narration. It uses seed 217 and normal pace. The standalone 3D video engine keeps its existing sentence timing.
 With `text`, related sentences share a take up to 210 characters. Automatic cuts allow 440 ms after questions, 320 ms after other sentences and 220 ms inside sentences. A new line requests a 650 ms pause. Use `lines` to set exact boundaries, seeds and timing.
 Each additional take increases synthesis time. With 1–3 takes per line the queue ranks
 valid candidates by pace, dynamics, gaps and clipping. This is an acoustic estimate.
 It cannot verify the script or guarantee a human preference. See timing.json for
 selection.seed, scores and measured mid-line pauses in seconds relative to reply.
 To reuse one take, set its line seed and use one take with the same text and direction.
-To use an alternative, send
-`"voice":{"generator":"classic"}` or, for English, `"voice":{"generator":"omnivoice"}`
-without delivery or takes. The English classic engine is Qwen3-TTS.
 
 ### Greeting checks
 
-For English VoxCPM2 lines starting with “Hi”, “Hello” or “Hey” followed by a word,
+For English Ming lines starting with “Hi”, “Hello” or “Hey” followed by a word,
 the queue runs local Whisper on the first four seconds after pacing. It compares
 the greeting and next word before animation. It tolerates small spelling differences.
 If all requested takes fail, it tries up to two extra seeds, even on single-take

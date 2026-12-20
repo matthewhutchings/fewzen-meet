@@ -168,9 +168,9 @@ class FilmTests(unittest.TestCase):
         line = dict(line="¿Qué pasa después?", pace=1, pause=350, cue="question")
         script = dict(language="es", voice="matthew", lines=[line])
         validate(script)
-        for code in ("it", "de", "fr", "nl", "pl", "pt-BR", "sv"):
+        for code in ("de", "fr"):
             validate(dict(script, language=code))
-        for invalid in (dict(voice="fable"), dict(language="unknown")):
+        for invalid in (dict(voice="fable"), dict(language="unknown"), dict(language="it"), dict(speech={"generator":"classic"})):
             with self.assertRaises(ValueError):
                 validate({**script, **invalid})
 
@@ -205,7 +205,7 @@ class FilmTests(unittest.TestCase):
 
         line = dict(line="At Fewzen.", pace=1, pause=350, cue="question")
         script = dict(
-            voice="fable", pronunciation={"Fewzen": "Few-zen"}, lines=[line, line]
+            voice="matthew", pronunciation={"Fewzen": "Few-zen"}, lines=[line, line]
         )
         audio, beats = narrate(script, Voice())
         self.assertEqual(spoken, ["At Few-zen."] * 2)

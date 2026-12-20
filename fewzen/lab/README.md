@@ -27,7 +27,7 @@ Use `expression` for a single gesture over the current emotion. Add `"expression
 
 For language codes, models and setup see [Generation languages](../generation/README.md#languages). Use the canonical codes in saved film scripts.
 
-To render the Spanish Business film, run `./Fewzen.command --film .fewzen-avatar/matthew/business-es.json`. For Italian, use `.fewzen-avatar/matthew/business-it.json`. Supply translated lines and pronunciations with `"language": "it"` or `"language": "es"` and `"voice": "matthew"`. This uses the speaker embedding from the recording and language-specific phonemes for mouth timing. Omitting the language keeps the English default.
+Use `en`, `es`, `fr` or `de` with translated copy. Only English was benchmarked.
 
 The script generator uses the local Ollama model `qwen3:8b`. With a fresh catalogue, the launcher reads the hidden key or uses `FEWZEN_MCP_KEY`. A dedicated client reads the Fewzen workspace guide and service library only. The local model receives the brief, service IDs, titles and selected descriptions. No client workspaces or prices are needed. Use the saved service list to work offline.
 
@@ -61,15 +61,15 @@ This Mac uses Matthew’s synthetic voice, the restrained mouth and full-detail 
 ./Fewzen.command --film .fewzen-avatar/matthew/business.json
 ```
 
-The launcher reads personal film defaults from the private file `.fewzen-avatar/film-settings.json`. Each saved script carries its own `voice`, `portrait`, `mouth` and `engine`. Command flags take precedence over the script, which takes precedence over the local defaults. The launcher saves changes to a new output script. An optional room photo still needs `--room` for each run. On a fresh install without local settings, the default voice is Fable. Live meetings use their existing settings.
+The launcher reads personal film defaults from the private file `.fewzen-avatar/film-settings.json`. Each saved script carries its own `voice`, `portrait`, `mouth` and `engine`. Command flags take precedence over the script, which takes precedence over the local defaults. The launcher saves changes to a new output script. An optional room photo still needs `--room` for each run. Matthew with Ming 3.0 Tuned is the only film voice. Live meetings use their existing settings.
 
 The restrained mouth reduces extra rounding and jaw travel and softens the highlights on lips and lower teeth. The same lip contours guide both the dental and lip texture passes. Open `.fewzen-avatar/mouth-study/index.html` to inspect the full performances and `.fewzen-avatar/matthew/review.html` to hear the narration. Use `--mouth stable` only to reproduce the previous treatment.
 
 ### Matthew’s voice
 
-Listen to the printed `narration.wav` before rendering. To try a different reading of one line, add or change the integer `"seed"` on that line in the script. The default is 217. Try 405 or 589. Keep the seed fixed when adjusting pauses or changing the camera. The local cache in `.fewzen-avatar/matthew/takes/` holds the dry audio for each take. A speed change preserves pitch. The renderer estimates the mouth timings by aligning a same-text phonetic guide to the new waveform. Always check names, pauses and final consonants by ear and eye.
+Listen to the printed `narration.wav` before rendering. To try a different reading of one line, add or change the integer `"seed"` on that line in the script. The default is 217. Try 405 or 589. Keep the seed fixed when adjusting pauses or changing the camera. The local cache in `.fewzen-avatar/matthew/takes/ming-tuned/` holds the dry audio for each take. A speed change preserves pitch. The renderer estimates phone timings directly from the final waveform. Always check names, pauses and final consonants by ear and eye.
 
-The installed [Qwen3-TTS Base model](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit) uses clip 013 and its transcript from `matthew-ai-voice-training-upload/` as a reference. Its weights stay unchanged. Use the recordings only for the speaker’s authorised purpose. Keep the originals, cache and outputs private. To reinstall the pinned public model on an Apple Silicon Mac with the speech environment already set up, run `bash fewzen/lab/setup-matthew.sh`. The model download is separate from synthesis, which runs offline. The scripts, samples and comparison pages above are private local files.
+Run `bash fewzen/lab/setup-matthew.sh` for the pinned Ming 3.0 Tuned installation. It uses clip 013 and its approved transcript locally. No other model can supply film narration.
 
 ## Continuous camera and 1080p exports
 

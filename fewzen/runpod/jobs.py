@@ -205,8 +205,8 @@ def scene_image(body, pcm):
 
 def narration_pcm(body):
     """Only accept bounded mono 16 kHz signed PCM for the portrait renderer."""
-    if "pcm16" not in body:
-        return None
+    if "pcm16" not in body or "text" in body:
+        raise HTTPException(422, "Cloud speech disabled. Supply local Ming Tuned audio for wide video.")
     value = body["pcm16"]
     if (
         body.get("profile") != "wide"
@@ -215,7 +215,7 @@ def narration_pcm(body):
         or len(value) > 1280000
     ):
         raise HTTPException(
-            422, "Use up to 30 seconds of mono 16 kHz PCM for wide video"
+            422, "Other profiles disabled. Use up to 30 seconds of mono 16 kHz PCM for wide video"
         )
     try:
         pcm = base64.b64decode(value, validate=True)
@@ -227,7 +227,7 @@ def narration_pcm(body):
 
 
 async def studio_job(folder, job, text):
-    # Load the larger voice model and the diffusion model sequentially.
+    # Render the supplied local narration without synthesising another voice.
     start = time.monotonic()
     audio = (folder / "Matthew.wav").resolve()
     wide = job["profile"] == "wide"
@@ -280,26 +280,13 @@ async def studio_job(folder, job, text):
     if isinstance(text, tuple):
         text, portrait = text
         (folder / "reference.jpg").write_bytes(portrait)
-    supplied = isinstance(text, bytes)
-    if supplied:
-        with wave.open(str(audio), "wb") as w:
-            w.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-            w.writeframes(text)
-    else:
-        job.update(status="Speaking", progress=2)
-        if not await run(
-            sys.executable,
-            str(Path(__file__).with_name("narrator.py").resolve()),
-            str(audio),
-            script=text,
-        ):
-            return
+    if not isinstance(text, bytes):
+        raise ValueError("Cloud speech disabled")
+    with wave.open(str(audio), "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        w.writeframes(text)
     with wave.open(str(audio), "rb") as w:
         duration = w.getnframes() / w.getframerate()
-    if not supplied:
-        (folder / "Matthew.srt").write_text(
-            f"1\n00:00:00,240 --> {stamp(duration - 0.45)}\n{text}\n"
-        )
     voice = time.monotonic()
     job.update(
         status="Rendering",
@@ -314,100 +301,14 @@ async def studio_job(folder, job, text):
         *(["640", "640"] if wide else []),
     ):
         return
-    if supplied:
-        # The Mac uses the original full-rate WAV and composites all requested views.
-        job.update(
-            status="Ready",
-            progress=100,
-            files=["Matthew.mp4"],
-            render=round(time.monotonic() - voice, 2),
-            total=round(time.monotonic() - start, 2),
-        )
-        return
-    if wide:
-        job.update(progress=74)
-        output = audio.with_suffix(".mp4")
-        raw = audio.with_name("portrait.mp4")
-        output.replace(raw)
-        if not await run(
-            sys.executable,
-            str(Path(__file__).with_name("wide.py").resolve()),
-            str(raw),
-            str(output),
-            "--zoom",
-            str(job["zoom"]),
-            "--room",
-            "rooms.png",
-            "--model",
-            "modnet.onnx",
-        ):
-            return
-        raw.unlink()
-    if not await run(
-        "ffmpeg",
-        "-loglevel",
-        "error",
-        "-ss",
-        "0.28",
-        "-i",
-        str(audio.with_suffix(".mp4")),
-        "-frames:v",
-        "1",
-        str(audio.with_name("cover.jpg")),
-    ):
-        return
+    # The Mac uses the original full-rate WAV and composites all requested views.
     job.update(
         status="Ready",
         progress=100,
-        files=["Matthew.mp4", "cover.jpg", "Matthew.wav", "Matthew.srt"],
+        files=["Matthew.mp4"],
         render=round(time.monotonic() - voice, 2),
         total=round(time.monotonic() - start, 2),
     )
-
-
-async def generate(page, engine, folder, job, lines):
-    start = time.monotonic()
-    pcm = bytearray(12000)
-    rows = []
-    job.update(status="Speaking")
-    async with httpx.AsyncClient(base_url=engine, timeout=90) as http:
-        for i, line in enumerate(lines):
-            if job["status"] == "Cancelling":
-                return
-            reply = len(pcm) / 48000
-            pcm.extend(await speech(http, line))
-            rows.append(dict(line=line, reply=reply, end=len(pcm) / 48000))
-            pcm.extend(bytes(7200))
-            job["progress"] = round((20 if job["video"] else 99) * (i + 1) / len(lines))
-    pcm.extend(bytes(9600 + (-len(pcm)) % 1600))
-    with wave.open(str(folder / "Matthew.wav"), "wb") as out:
-        out.setparams((1, 2, 24000, 0, "NONE", "NONE"))
-        out.writeframes(pcm)
-    (folder / "Matthew.srt").write_text(
-        "".join(
-            f"{i}\n{stamp(r['reply'])} --> {stamp(r['end'])}\n{r['line']}\n\n"
-            for i, r in enumerate(rows, 1)
-        )
-    )
-    voice = time.monotonic()
-    job.update(seconds=round(len(pcm) / 48000, 3), voice=round(voice - start, 2))
-    files = ["Matthew.wav", "Matthew.srt"]
-    if job["video"]:
-        if job["status"] == "Cancelling":
-            return
-        job.update(status="Rendering")
-        await movie(page, folder, job, pcm, rows)
-        if job["status"] == "Cancelling":
-            return
-        files = ["Matthew.mp4", "cover.jpg"] + files
-        job.update(render=round(time.monotonic() - voice, 2))
-    if job["status"] != "Cancelling":
-        job.update(
-            status="Ready",
-            progress=100,
-            files=files,
-            total=round(time.monotonic() - start, 2),
-        )
 
 
 def install(public, secret, page, engine, live, before_render=None):
@@ -440,7 +341,7 @@ def install(public, secret, page, engine, live, before_render=None):
             jobs=list(jobs.values()),
             live=live(),
             busy=busy(),
-            studio=(studio_root / "ready").is_file(),
+            studio=False,
             wide=wide_available(),
             pcm16=True,
             scenePortrait=True,
@@ -450,35 +351,13 @@ def install(public, secret, page, engine, live, before_render=None):
     async def submit(body: dict):
         pcm = narration_pcm(body)
         portrait = scene_image(body, pcm)
-        text = "Recorded narration" if pcm is not None else body.get("text")
-        if (
-            not isinstance(text, str)
-            or not text.strip()
-            or len(text) > 3000
-            or type(body.get("video")) is not bool
-        ):
-            raise HTTPException(422, "Enter 1–3000 characters and choose a format")
-        profile = body.get("profile", "wide" if body["video"] else "classic")
-        if body["video"] and (profile == "classic" or body.get("engine") == "3d"):
-            raise HTTPException(422, "3D video is disabled. Use wide or studio.")
-        if profile not in ("classic", "studio", "wide"):
-            raise HTTPException(422, "Unknown profile")
+        if body.get("engine") == "3d":
+            raise HTTPException(422, "3D video is disabled. Use wide.")
         zoom = body.get("zoom", 1.12)
-        if profile == "wide":
-            if type(zoom) not in (float, int) or not 1 <= zoom <= 1.3:
-                raise HTTPException(422, "Use zoom 1 to 1.3")
-            if not wide_available():
-                raise HTTPException(503, "Widescreen models are offline")
-        if profile in ("studio", "wide"):
-            if not (studio_root / "ready").is_file():
-                raise HTTPException(503, "Studio models are offline")
-            if not body["video"] or len(text) > 260:
-                raise HTTPException(
-                    422, "Studio requires video and up to 260 characters"
-                )
-        lines = list(split(text))
-        if len(lines) > 50:
-            raise HTTPException(422, "Use up to 50 sentences")
+        if type(zoom) not in (float, int) or not 1 <= zoom <= 1.3:
+            raise HTTPException(422, "Use zoom 1 to 1.3")
+        if not wide_available() or not (studio_root / "ready").is_file():
+            raise HTTPException(503, "Widescreen models are offline")
         token = body.get("requestId")
         if token is not None:
             if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
@@ -494,24 +373,15 @@ def install(public, secret, page, engine, live, before_render=None):
         jobs[uid] = dict(
             id=uid,
             requestId=token,
-            title=text.strip()[:64],
-            profile=profile,
-            zoom=zoom if profile == "wide" else None,
+            title="Ming Tuned narration",
+            profile="wide",
+            zoom=zoom,
             video=body["video"],
             status="Queued",
             files=[],
             progress=0,
         )
-        queue.put_nowait(
-            (
-                uid,
-                ((pcm, portrait) if portrait else pcm)
-                if pcm is not None
-                else text.strip()
-                if profile in ("studio", "wide")
-                else list(phrases(lines)),
-            )
-        )
+        queue.put_nowait((uid, (pcm, portrait) if portrait else pcm))
         return jobs[uid]
 
     @api.get("/{uid}/{name}")
@@ -548,10 +418,7 @@ def install(public, secret, page, engine, live, before_render=None):
                 if before_render:
                     await before_render()
                 async with asyncio.timeout(1800):
-                    if job["profile"] in ("studio", "wide"):
-                        await studio_job(folder, job, lines)
-                    else:
-                        await generate(page, engine, folder, job, lines)
+                    await studio_job(folder, job, lines)
                 if job["status"] == "Ready":
                     tmp = folder / "job.tmp"
                     tmp.write_text(json.dumps(job))

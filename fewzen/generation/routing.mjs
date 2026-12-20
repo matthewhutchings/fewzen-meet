@@ -1,6 +1,6 @@
-import { checkVideo } from './video-policy.mjs'
+import { checkVideo, disabledMessage } from './video-policy.mjs'
 import { catalogue } from './scenes.mjs'
-import { check, keys, resolveJob } from './options.mjs'
+import { check, keys, resolveJob, cloudZoom, tuned, voiceMessage } from './options.mjs'
 
 // Existing Mac-specific presets and rigs stay on their original renderer.
 export function resolveSubmission(input, get) {
@@ -30,7 +30,7 @@ function normalize(input, get) {
   check(!speaker || !voiceWorker || speaker === voiceWorker, 'Conflicting voice workers')
   const selected = videoWorker ?? input.worker
   const speech = speaker ?? voiceWorker
-  check(speech === undefined || ['local', 'runpod'].includes(speech), 'Choose local or runpod speech')
+  check(speech === undefined || speech === 'local', voiceMessage)
   const mode = input.mode ?? input.output?.mode ?? 'video'
   check(scene !== undefined || angle === undefined, 'An angle requires a scene')
   check(
@@ -39,7 +39,7 @@ function normalize(input, get) {
   )
   if (scene !== undefined)
     check(
-      mode === 'video' && selected !== 'local' && speech !== 'runpod' && !background,
+      mode === 'video' && selected !== 'local' && !background,
       'Scenes require Mac narration and RunPod video with the original background',
     )
   const mac =
@@ -59,26 +59,11 @@ function normalize(input, get) {
         ? 'local'
         : 'runpod')
   if (worker === 'local') {
-    check(!recordingFrom && speech !== 'runpod', 'Local render requires local speech')
+    check(!recordingFrom, 'Use RunPod video for saved recordings')
     return resolveJob({ ...rest, worker })
   }
   check(['runpod', 'cloud'].includes(worker), 'Unknown worker')
-  const hybrid =
-    scene !== undefined ||
-    speech === 'local' ||
-    recordingFrom !== undefined ||
-    (!speech &&
-      mode === 'video' &&
-      (!selected || videoWorker || nested) &&
-      (!input.profile || input.profile === 'wide') &&
-      input.engine !== '3d')
-  if (!hybrid) {
-    if (nested && speaker === 'runpod') {
-      keys(voiceSettings, ['name'])
-      rest.voice = voiceSettings.name ?? 'matthew'
-    }
-    return resolveJob({ ...rest, worker })
-  }
+  check(input.profile !== 'classic' && input.engine !== '3d', disabledMessage)
   const {
     profile = 'wide',
     engine = 'neural',
@@ -104,17 +89,9 @@ function normalize(input, get) {
       (!local.preset || local.preset === 'matthew-business'),
     'Use Local for 3D rig or portrait controls',
   )
-  const wide = resolveJob({
-    worker: 'runpod',
-    text: 'Preview',
-    profile,
-    engine,
-    quality,
-    fps,
-    resolution,
-    zoom,
-    framing,
-  })
+  check(!quality || quality === 'hd', 'Choose HD for RunPod')
+  check((resolution ?? '1080p') === '1080p' && (fps ?? 30) === 30, 'Neural export uses 1080p30')
+  const wide = { zoom: cloudZoom(framing, zoom) }
   keys(output, [
     'mode',
     'camera',
@@ -145,7 +122,7 @@ function normalize(input, get) {
     )
     check(!camera.framing || (!framing && zoom === undefined), 'Specify framing once')
     if (camera.framing)
-      wide.zoom = resolveJob({ worker: 'runpod', text: 'Preview', framing: camera.framing }).zoom
+      wide.zoom = cloudZoom(camera.framing)
   }
   let angles, framingArea
   if (scene !== undefined) {
@@ -184,8 +161,9 @@ function normalize(input, get) {
   }
   let source
   if (recordingFrom !== undefined) {
-    check(typeof recordingFrom === 'string' && speech !== 'runpod', 'Choose a saved recording')
+    check(typeof recordingFrom === 'string', 'Choose a saved recording')
     source = get(recordingFrom)
+    check(tuned(source.job), voiceMessage)
     check(
       source.status === 'completed' && source.result?.files?.timing && source.result.files.audio,
       'Select a completed job with narration',
@@ -231,6 +209,7 @@ function normalize(input, get) {
 }
 
 export function recordingCopy(j) {
+  check(tuned(j.job), voiceMessage)
   const { camera, reference, background, room } = j.job
   return {
     worker: 'runpod',

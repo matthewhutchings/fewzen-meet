@@ -2,8 +2,8 @@ import unittest
 from unittest.mock import Mock, patch
 from greeting_check import matches, greeting
 import numpy as np
-from delivery import pauses, direction, score
-from matthew import Matthew
+from delivery import pauses, score
+from matthew import Matthew, ming_text, speech_settings
 
 
 class DeliveryTests(unittest.TestCase):
@@ -11,17 +11,23 @@ class DeliveryTests(unittest.TestCase):
         phrase = np.sin(np.arange(24000) * 0.04).astype("f") * 0.3
         wave = np.concatenate([phrase, np.zeros(9600), phrase])
         self.assertEqual(pauses(wave), [1.2])
-        self.assertGreater(score(wave, "This is just a simple test.", "presenter"),
-                           score(np.pad(wave, (0, 96000)), "This is just a simple test.", "presenter"))
+        self.assertGreater(score(wave, "This is just a simple test.", "conversational"),
+                           score(np.pad(wave, (0, 96000)), "This is just a simple test.", "conversational"))
 
-    def test_instruction(self):
-        self.assertIn("curiosity", direction("presenter", {"cue": "question"}))
-        self.assertIn("empathy", direction("storytelling", {"emotion": "concern"}, "empathy"))
+    def test_only_tuned_ming(self):
+        self.assertEqual(speech_settings(None)["generator"], "ming-tuned")
+        self.assertEqual(ming_text("And, um... yeah"), "And [Uhm] yeah")
+        self.assertEqual(ming_text("So, um… why?"), "So [Uhm] why?")
+        self.assertEqual(ming_text("Um, someone said summer."), "[Uhm], someone said summer.")
+        for other in ("classic", "omnivoice", "voxcpm2", "ming", "chatterbox", "fish", "step"):
+            with self.assertRaisesRegex(ValueError, "Ming"):
+                Matthew(speech={"generator": other})
 
     def test_only_selected_take_is_aligned(self):
         engine = Matthew.__new__(Matthew)
-        engine.generator = "voxcpm2"
-        engine.speech = dict(delivery="presenter", takes=3)
+        engine.generator = "ming-tuned"
+        engine.language = "en"
+        engine.speech = dict(delivery="conversational", takes=3)
         engine.clock_version = "ctc-en-1"
         engine.clock = Mock()
         engine.clock.measure.return_value = [["a", 1]]
@@ -44,7 +50,8 @@ class DeliveryTests(unittest.TestCase):
 
     def greeting_engine(self):
         engine = Matthew.__new__(Matthew)
-        engine.generator = "voxcpm2"
+        engine.generator = "ming-tuned"
+        engine.language = "en"
         engine.speech = dict(delivery="conversational", takes=1)
         engine.clock_version = "ctc-en-1"
         engine.clock = Mock()
