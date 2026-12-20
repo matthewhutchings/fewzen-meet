@@ -199,6 +199,14 @@ topicGuide.responses[200].content = jsonContent(object({
   examples: { type: 'array', items: guideExample },
 }))
 operation('get', 'cloud', 'Read RunPod queue worker availability')
+const enable = operation('post', 'cloud/enable', 'Start one paid RunPod session for up to 30 minutes', 202, {
+  ...object({ minutes: { type: 'integer', enum: [30] } }),
+  required: ['minutes'],
+  additionalProperties: false,
+})
+enable.description = 'Requires approval for paid compute. Setup counts towards the limit. Stops after five idle minutes. Poll GET /v1/cloud for online status.'
+enable.responses[409] = { description: 'GPU already allocated or changing state. The deadline is unchanged.' }
+enable.responses[422] = { description: 'Send only {"minutes":30}.' }
 operation('get', 'media', 'List uploaded production media')
 operation('get', 'media/{id}', 'Read uploaded media metadata')
 operation('get', 'media/{id}/content', 'Download uploaded media')
@@ -312,7 +320,7 @@ export const spec = {
   openapi: '3.0.3',
   info: {
     title: 'Fewzen Generation',
-    version: '1.2.0',
+    version: '1.3.0',
     description: 'Start with GET /v1/guide for workflows and examples. GET /llms.txt contains the full manual.',
   },
   components: {
@@ -535,6 +543,13 @@ export const spec = {
 // Keep platform controls in the complete operator schema only.
 export const clientSpec = {
   ...spec,
-  paths: Object.fromEntries(Object.entries(paths).filter(([path]) =>
-    !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/'))),
+  components: {
+    ...spec.components,
+    securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } },
+  },
+  paths: {
+    ...Object.fromEntries(Object.entries(paths).filter(([path]) =>
+      !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/'))),
+    '/v1/cloud/enable': { post: { ...enable, security: [{ bearerAuth: [] }] } },
+  },
 }

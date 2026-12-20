@@ -19,7 +19,8 @@ test('guide discovery is read-only and the workflow examples are accepted by Stu
     return res.json()
   }
   const index = await read('/v1/guide')
-  const { paths } = await read(index.links.openapi)
+  const { paths, components } = await read(index.links.openapi)
+  assert.deepEqual(components.securitySchemes.bearerAuth, { type: 'http', scheme: 'bearer' })
   const full = await read('/v1/openapi.json')
   for (const path of ['/v1/cloud/start', '/v1/cloud/stop', '/v1/queue/pause', '/v1/queue/resume']) {
     assert.ok(full.paths[path].post)
@@ -32,6 +33,19 @@ test('guide discovery is read-only and the workflow examples are accepted by Stu
   const pages = await Promise.all(index.topics.map(t => read(t.path)))
   assert.deepEqual(index.quickstart.request, pages.find(p => p.topic === 'audio').examples[0])
   const manual = await (await fetch(service.url + index.links.manual)).text()
+  const { runpod } = pages.find(p => p.topic === 'queue')
+  assert.equal(runpod.endpoint, '/v1/cloud/enable')
+  assert.ok(manual.includes('POST ' + runpod.endpoint))
+  const enable = paths[runpod.endpoint].post
+  assert.deepEqual(enable.security, [{ bearerAuth: [] }])
+  assert.deepEqual(enable.requestBody.content['application/json'].schema, {
+    type: 'object', properties: { minutes: { type: 'integer', enum: [30] } },
+    required: ['minutes'], additionalProperties: false,
+  })
+  assert.deepEqual(runpod.body, { minutes: 30 })
+  assert.equal((await fetch(service.url + runpod.endpoint, {
+    method: runpod.method, headers: { 'Content-Type': runpod.contentType }, body: JSON.stringify(runpod.body),
+  })).status, 503)
   assert.doesNotMatch(JSON.stringify([index, pages, manual]),
     /\/v1\/(?:cloud\/(?:start|stop)|queue\/(?:pause|resume))|\.fewzen-avatar|127\.0\.0\.1|192\.168\.|\.env\b|keepWarm/)
   assert.deepEqual(pages.map(p => p.topic), index.topics.map(t => t.id))

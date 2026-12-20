@@ -89,6 +89,8 @@ async function waitFor(cmd, timeout = 360000) {
 }
 try {
   if (!(pod.cost <= 0.89) || !pod.stopAt) throw Error('Unconfirmed price or time limit')
+  if (batch && !(Date.parse(pod.stopAt) <= Date.parse(stopAt)))
+    throw Error('RunPod did not confirm the requested queue deadline')
   await waitFor('nvidia-smi >/dev/null && echo READY')
   const setup = readFileSync('fewzen/runpod/setup.sh', 'utf8')
   run(

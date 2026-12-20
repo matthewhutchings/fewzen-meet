@@ -304,11 +304,17 @@ export async function start(home, port, address, cloud = null) {
         return send(page)
       }
       if (read && path === '/v1/cloud') return send(cloud?.current() ?? { status: 'offline' })
-      if (post && ['/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {
+      if (post && ['/v1/cloud/enable', '/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {
         check(localAddress === '127.0.0.1', 'Manage the GPU from the Mac dashboard', 403)
         check(cloud, 'GPU management disabled', 503)
         check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
         const data = await json(req)
+        if (path === '/v1/cloud/enable') {
+          check(req.url === path, 'Query parameters are not supported')
+          keys(data, ['minutes'])
+          check(data.minutes === 30, 'Send {"minutes":30} to enable one paid RunPod session')
+          return send(cloud.start(0.5, false), 202)
+        }
         keys(data, path.endsWith('/start') ? ['hours', 'keepWarm'] : [])
         check(data.keepWarm === undefined || typeof data.keepWarm === 'boolean', 'Use a boolean keepWarm')
         if (path.endsWith('/stop'))

@@ -4,7 +4,7 @@ import { apiCapabilities as caps } from './video-policy.mjs'
 import { productionCapabilities } from './production.mjs'
 
 export const markdown = () => readFile(new URL('./AI-GUIDE.md', import.meta.url), 'utf8')
-export const guideVersion = '1.0.0'
+export const guideVersion = '1.1.0'
 const links = {
   index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/guide/openapi.json',
   capabilities: '/v1/capabilities', health: '/v1/health', queue: '/v1/queue', cloud: '/v1/cloud',
@@ -101,12 +101,18 @@ const topics = {
       visual: { type: 'title', template: 'clean-intro', headline: 'The weekly update' } }] }, ['video', 'bundle'], '/v1/productions')],
   },
   queue: {
-    title: 'Submit once, monitor progress and recover safely',
+    title: 'Monitor jobs, enable RunPod and recover safely',
     tips: ['Check /v1/health and /v1/queue. Check /v1/cloud before remote work. Respect paused jobs and other users.',
-      'Send application/json and an Idempotency-Key. Save the returned id. HTTP 202 means accepted.',
+      'For job submissions send application/json and an Idempotency-Key. Save the returned id. HTTP 202 means accepted.',
       'Poll the job every 3–5 seconds with a bounded wait. Hybrid jobs can return to queued between stages.',
       'On timeout, check the original job. On 409 check state and key reuse. On 422 correct the request. Review failed jobs before retrying.',
       'For completed jobs resolve files paths against the Studio origin and verify the download. Fixed video can use files.presenter. Silent scenes have no audio track.'],
+    runpod: {
+      permission: 'Only with approval for a paid session and when GET /v1/cloud reports offline or expired. Queued jobs may start immediately once online.',
+      method: 'POST', endpoint: '/v1/cloud/enable', auth: 'Bearer', contentType: 'application/json', body: { minutes: 30 },
+      limit: 'Up to 30 minutes including setup. Shuts down after five idle minutes. No automatic renewal.',
+      poll: 'GET /v1/cloud after 202, 409 or a timeout. Wait for online. stopAt is Unix time in milliseconds. Do not repeat the launch automatically.',
+    },
     states: ['queued', 'running', 'paused', 'cancelling', 'completed', 'failed', 'cancelled'],
   },
 }

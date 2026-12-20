@@ -42,7 +42,10 @@ export function gateway({ hostname, username, password, token }, port = 8791) {
     const path = req.url.split('?')[0]
     if (!/^\/[\w./-]*$/.test(path) || path.includes('//') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path))
       return reject(400, 'Invalid path')
-    const allow = method === 'POST' ? writeAPI.test(path) :
+    // Only bearer clients may request paid compute. Never forward the Mac's
+    // configurable start/stop routes or silently discard options in a query.
+    const enable = !browser && req.url === '/v1/cloud/enable'
+    const allow = method === 'POST' ? writeAPI.test(path) || enable :
       ['GET', 'HEAD'].includes(method) && (readRoutes.has(path) || readAPI.test(path))
     if (!allow) return reject(403, 'Route unavailable remotely')
 

@@ -2,10 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, request } from 'node:http'
 import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { gateway } from './gateway.mjs'
+import { start as studio } from './server.mjs'
+
+const cfg = { hostname: 'studio.example', username: 'test', password: 'a'.repeat(43), token: 'b'.repeat(43) }
+const api = { Authorization: 'Bearer ' + cfg.token }
+const basic = { Authorization: 'Basic ' + Buffer.from(cfg.username + ':' + cfg.password).toString('base64') }
 
 test('tunnel requires credentials, restricts local controls and forwards media safely', async t => {
-  const cfg = { hostname: 'studio.example', username: 'test', password: 'a'.repeat(43), token: 'b'.repeat(43) }
   const seen = []
   const origin = createServer((req, res) => {
     seen.push({ path: req.url, headers: req.headers })
@@ -31,8 +38,6 @@ test('tunnel requires credentials, restricts local controls and forwards media s
     req.on('error', reject)
     req.end()
   })
-  const api = { Authorization: 'Bearer ' + cfg.token }
-  const basic = { Authorization: 'Basic ' + Buffer.from(cfg.username + ':' + cfg.password).toString('base64') }
   assert.equal((await send('/')).statusCode, 401)
   assert.equal((await send('/v1/guide/references')).statusCode, 401)
   assert.equal((await send('/v1/guide', 'POST', api)).statusCode, 403)
@@ -58,4 +63,53 @@ test('tunnel requires credentials, restricts local controls and forwards media s
     for (const key of ['authorization', 'origin', 'cookie', 'x-forwarded-proto'])
       assert.equal(headers[key], undefined)
   }
+})
+
+test('only a bearer client can explicitly enable a fixed half-hour RunPod session', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'fewzen-enable-'))
+  const calls = []
+  const current = () => ({ status: calls.length ? 'starting' : 'offline' })
+  const service = await studio(home, 0, undefined, {
+    current, ready: () => false, touch() {}, close() {},
+    start(...args) {
+      if (calls.length) throw Object.assign(Error('Already starting'), { status: 409 })
+      calls.push(args)
+      return current()
+    },
+  })
+  const proxy = gateway(cfg, Number(new URL(service.url).port))
+  proxy.listen(0, '127.0.0.1')
+  await once(proxy, 'listening')
+  t.after(async () => {
+    proxy.close()
+    service.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const send = (body, headers = api, path = '/v1/cloud/enable') => new Promise((resolve, reject) => {
+    const req = request({
+      host: '127.0.0.1', port: proxy.address().port, path, method: body === undefined ? 'GET' : 'POST',
+      headers: { Host: cfg.hostname, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json', ...headers },
+    }, async res => {
+      let text = ''
+      for await (const chunk of res) text += chunk
+      resolve({ status: res.statusCode, body: JSON.parse(text) })
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify(body))
+  })
+  const fixed = { minutes: 30 }
+  assert.equal((await send(fixed, {})).status, 401)
+  assert.equal((await send(fixed, { ...basic, Origin: 'https://' + cfg.hostname })).status, 403)
+  assert.equal((await send(fixed, { ...api, 'Content-Type': 'text/plain' })).status, 415)
+  assert.equal((await send(fixed, api, '/v1/cloud/enable?minutes=60')).status, 403)
+  assert.equal((await send(undefined)).status, 403)
+  for (const body of [null, [], {}, { hours: 1 }, { minutes: '30' }, { minutes: 15 }, { minutes: 60 },
+    { ...fixed, keepWarm: true }, { ...fixed, hours: 2 }])
+    assert.equal((await send(body)).status, 422)
+  assert.deepEqual(calls, [])
+  const results = await Promise.all([send(fixed), send(fixed)])
+  assert.deepEqual(results.map(r => r.status).sort(), [202, 409])
+  assert.deepEqual(calls, [[0.5, false]])
+  assert.deepEqual(results.find(r => r.status === 202).body, { status: 'starting' })
+  assert.deepEqual(await send(undefined, api, '/v1/cloud'), { status: 200, body: { status: 'starting' } })
 })

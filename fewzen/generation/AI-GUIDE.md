@@ -225,7 +225,23 @@ Poll `GET /v1/generations/{id}` every 3–5 seconds with a bounded wait. For mul
 
 Hybrid jobs pass through `voice`, `gpu` and `compose`. They can return to `queued` between phases. GPU work can finish before composition and packaging. Report a pending job with its ID and reason if the caller's time budget expires. Do not submit another job because a phase is slow.
 
-If a cloud job is waiting, check `GET /v1/cloud`. An offline or busy renderer can delay the job. Keep the original job ID and resume polling later. If the delay persists, contact the service owner with the job ID.
+### Enable RunPod on demand
+
+Check `GET /v1/cloud` first. Keep the original job ID if the renderer is starting or busy. Submitting a job never starts a paid session.
+
+Only when the status is `offline` or `expired` and you have approval for a **paid session**, send the following request once. Pending cloud jobs can begin as soon as the GPU is ready.
+
+```http
+POST /v1/cloud/enable
+Authorization: Bearer <your token>
+Content-Type: application/json
+
+{"minutes":30}
+```
+
+The only accepted duration is 30 minutes including setup. The session ends early after five idle minutes. There is no automatic renewal. The deadline can interrupt a running job.
+
+HTTP 202 means startup was requested. HTTP 409 means a session already exists or a change is underway. Neither a duplicate request nor a new job extends the deadline. After either response or a timeout, poll `GET /v1/cloud` for `status: "online"`. Read `stopAt` as Unix milliseconds when available. If startup fails, report the error and avoid automatic retries.
 
 ## 6. Retrieve and verify files
 

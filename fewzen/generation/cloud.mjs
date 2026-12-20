@@ -58,6 +58,7 @@ export function cloudManager() {
       closeSync(log)
     }
     status = start ? 'starting' : 'stopping'
+    if (start) until = 0
     detail = ''
     available = {}
     lastUse = Date.now()
@@ -85,10 +86,15 @@ export function cloudManager() {
     return current()
   }
   async function poll() {
-    if (op || polling) return
+    if (polling || (op && status !== 'starting')) return
     polling = true
     try {
       const s = session()
+      // Allocation starts the clock while the launcher is still installing models.
+      if (op) {
+        if (s && Date.parse(s.stopAt) > Date.now()) until = Date.parse(s.stopAt)
+        return
+      }
       if (!s) {
         if (!detail) status = 'offline'
         return
@@ -150,7 +156,8 @@ export function cloudManager() {
     start(hours = 0.5, keepWarm = false) {
       if (![0.5, 1, 2].includes(hours))
         throw Object.assign(Error('Choose 0.5, 1 or 2 hours'), { status: 422 })
-      if (op || (session() && Date.parse(session().stopAt) > Date.now()))
+      const existing = !op && session()
+      if (op || (existing && Date.parse(existing.stopAt) > Date.now()))
         throw Object.assign(Error('A queue GPU is already allocated or starting'), { status: 409 })
       return command(true, hours, keepWarm)
     },
