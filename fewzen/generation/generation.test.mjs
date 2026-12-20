@@ -362,9 +362,14 @@ test('prefetch holds video until the preceding worker closes and dispatch honour
   workers[2].emit('close', 0)
 })
 
-test('audio mastering is opt-in and validated for speech and video', () => {
+test('Take A defaults to warm mastering and respects explicit mixes', () => {
   const input = { text: 'Hello.' }
-  assert.equal(resolveJob(input).mastering, 'standard')
+  const generator = 'voxcpm2'
+  assert.equal(resolveJob({ ...input, voice: { generator: 'classic' } }).mastering, 'standard')
+  assert.equal(resolveJob({ ...input, voice: { generator, delivery: 'presenter' } }).mastering, 'standard')
+  for (const mastering of ['standard', 'studio', 'warm']) {
+    assert.equal(resolveJob({ ...input, voice: { generator, mastering } }).mastering, mastering)
+  }
   for (const mode of ['audio', 'video']) {
     const job = resolveJob({ ...input, mode, voice: { mastering: 'studio' } })
     assert.equal(job.mastering, 'studio')
@@ -695,4 +700,60 @@ test('API retires 3D video while retaining previous work and classic audio', asy
     (await api('generations', { worker: 'runpod', mode: 'audio', text: 'Hello.' }, 202)).profile,
     'classic',
   )
+})
+
+test('Take A keeps related questions together for audio and neural video', async () => {
+  const { resolveSubmission } = await import('./routing.mjs')
+  const voice = { generator: 'voxcpm2' }
+  const question =
+    'Before we get into the numbers, can I ask you something? If we brought the launch forward a week, what would that mean for your team?'
+  const followUp =
+    'I’d rather hear about anything that might slow us down now, while we’ve still got time to do something about it.'
+  for (const mode of ['audio', 'video']) {
+    const job = resolveSubmission({ mode, voice, text: question + ' ' + followUp + '\r\nNext topic.' })
+    assert.equal(job.mastering, 'warm')
+    assert.equal(job.speech.takes, 1)
+    assert.deepEqual(
+      job.script.lines.map(({ line, seed, pause, pace }) => [line, seed, pause, pace]),
+      [
+        [question, 217, 440, 1],
+        [followUp, 217, 650, 1],
+        ['Next topic.', 217, 650, 1],
+      ],
+    )
+  }
+})
+
+test('Take A respects direction and leaves other delivery modes alone', () => {
+  const voice = { generator: 'voxcpm2' }
+  const line = { line: 'One. Two.', seed: 0, pace: 0.9, pause: 975, cue: 'question', services: [] }
+  assert.deepEqual(resolveJob({ voice, lines: [line] }).script.lines, [line])
+  for (const other of [
+    { generator: 'classic' },
+    { ...voice, delivery: 'presenter' },
+    { ...voice, delivery: 'storytelling' },
+  ]) {
+    const rows = resolveJob({ voice: other, text: line.line }).script.lines
+    assert.deepEqual(
+      rows.map((row) => row.line),
+      ['One.', 'Two.'],
+    )
+    assert.ok(rows.every((row) => row.seed === undefined))
+  }
+})
+
+test('Take A prefers sentences, clauses and then words for long passages', () => {
+  const voice = { generator: 'voxcpm2' }
+  for (const [end, pause] of [
+    ['.', 320],
+    [',', 220],
+    ['', 220],
+  ]) {
+    const text = 'word '.repeat(24) + 'here' + end + ' ' + 'more '.repeat(30) + 'done.'
+    const rows = resolveJob({ voice, text }).script.lines
+    assert.equal(rows[0].pause, pause)
+    assert.ok(rows.every((row) => row.line.length <= 210))
+    assert.equal(rows.map((row) => row.line).join(' '), text)
+  }
+  assert.throws(() => resolveJob({ voice, text: 'a'.repeat(211) }), /210/)
 })

@@ -45,7 +45,7 @@ export const capabilities = {
   maxLines3d: 2000,
   maxText3d: 200000,
   voice: [base.voice],
-  mastering: ['standard', 'studio'],
+  mastering: ['standard', 'studio', 'warm'],
   generator: ['voxcpm2', 'classic', 'omnivoice'],
   englishGenerator: existsSync(
     new URL('../../.fewzen-avatar/matthew/voxcpm2-8bit/model.safetensors', import.meta.url),
@@ -217,7 +217,30 @@ function resolveCloud(input) {
   }
 }
 
-export function resolveJob(input) {
+// Take A was read as a continuous passage. A newline remains an explicit cut.
+function passages(text) {
+  const lines = []
+  for (const paragraph of text.trim().split(/[\r\n]+/)) {
+    let rest = paragraph.trim()
+    while (rest.length > 210) {
+      // Prefer the last sentence that fits, then a clause, then a word.
+      const window = rest.slice(0, 211)
+      let cut = -1
+      for (const boundary of [/(?<=[.!?]["'”’]?)\s+/g, /(?<=[,;:])\s+/g, /\s+/g]) {
+        cut = [...window.matchAll(boundary)].at(-1)?.index ?? -1
+        if (cut > 0) break
+      }
+      check(cut > 0, 'A single word exceeds 210 characters')
+      const line = rest.slice(0, cut).trim()
+      lines.push({ line, pause: /[?]["'”’]?$/.test(line) ? 440 : /[.!]["'”’]?$/.test(line) ? 320 : 220 })
+      rest = rest.slice(cut).trimStart()
+    }
+    if (rest) lines.push({ line: rest })
+  }
+  return lines
+}
+
+export function resolveJob(input, { neural = false } = {}) {
   if (input?.worker !== undefined && pick('worker', input.worker) !== 'local') return resolveCloud(input)
   keys(input, [
     'worker',
@@ -326,6 +349,10 @@ export function resolveJob(input) {
         emotion: performance?.emotion ?? 'automatic',
       }
     : { generator }
+  const takeA =
+    directed &&
+    speech.delivery === 'conversational' &&
+    (neural || !three || input.mode === 'audio' || input.output?.mode === 'audio')
   let script
   try {
     script = filmSettings(
@@ -354,28 +381,37 @@ export function resolveJob(input) {
     let lines = input.lines
     if ('text' in input) {
       check(str(input.text, three ? capabilities.maxText3d : 6500), 'Supply spoken text')
-      lines = input.text
-        .trim()
-        .split(/\n+|(?<=[.!?])\s+/)
-        .filter((s) => s.trim())
-        .flatMap((s) => {
-          const parts = []
-          let rest = s.trim()
-          while (three && rest.length > 210) {
-            const cut = rest.slice(0, 211).search(/\s+\S*$/u)
-            check(cut > 0, 'A single word exceeds 210 characters')
-            parts.push({ line: rest.slice(0, cut).trim(), pause: 220 })
-            rest = rest.slice(cut).trimStart()
-          }
-          if (rest) parts.push({ line: rest })
-          return parts
-        })
+      lines = takeA
+        ? passages(input.text)
+        : input.text
+            .trim()
+            .split(/\n+|(?<=[.!?])\s+/)
+            .filter((s) => s.trim())
+            .flatMap((s) => {
+              const parts = []
+              let rest = s.trim()
+              while (three && rest.length > 210) {
+                const cut = rest.slice(0, 211).search(/\s+\S*$/u)
+                check(cut > 0, 'A single word exceeds 210 characters')
+                parts.push({ line: rest.slice(0, cut).trim(), pause: 220 })
+                rest = rest.slice(cut).trimStart()
+              }
+              if (rest) parts.push({ line: rest })
+              return parts
+            })
     }
     const limit = three ? capabilities.maxLines3d : 30
     check(Array.isArray(lines) && lines.length >= 1 && lines.length <= limit, 'Use 1–' + limit + ' lines')
     script.lines = lines.map((item, i) => {
       keys(item, ['line', 'cue', 'pace', 'pause', 'seed', 'emotion', 'expression', 'services'])
-      const row = { cue: 'explain', pause: 650, pace: 1, services: [], ...item }
+      const row = {
+        cue: 'explain',
+        pause: 650,
+        pace: 1,
+        services: [],
+        ...(takeA ? { seed: 217 } : {}),
+        ...item,
+      }
       if (!i && preset.emotion) row.emotion ??= preset.emotion
       if (i === lines.length - 1 && preset.expression) row.expression ??= preset.expression
       for (const k of ['cue', 'emotion', 'expression']) if (k in row) pick(k, row[k])
@@ -489,7 +525,7 @@ export function resolveJob(input) {
     quality,
     encoder,
     speech,
-    mastering: pick('mastering', v.mastering ?? 'standard'),
+    mastering: pick('mastering', v.mastering ?? (takeA ? 'warm' : 'standard')),
     performance,
     room: input.room,
     at,

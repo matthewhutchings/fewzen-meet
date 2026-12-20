@@ -79,6 +79,45 @@ Use `recordingFrom` in place of `text` to keep a saved voice take. Switching sce
 }
 ```
 
+### Timeline productions
+
+Use `POST /v1/productions` when one finished film needs several kinds of section. The API returns a production ID. Avatar sections run as normal queued generations. Title, media, screen, graphic and spacer sections are composited locally once the avatar clips finish. Read `GET /v1/productions/{id}` for aggregate progress and each section's status. Files appear under `files` when completed.
+
+```json
+{
+  "title": "Fewzen introduction",
+  "timeline": [
+    {
+      "id": "opening",
+      "duration": 2.5,
+      "visual": {"type":"title","template":"clean-intro","headline":"Meetings, remembered."}
+    },
+    {
+      "id": "host",
+      "visual": {"type":"avatar","scene":"podcast","angle":"host","camera":{"style":"cinematic"}},
+      "speech": {"text":"Your meetings contain decisions and commitments. Fewzen remembers all of it."},
+      "transitionIn": {"type":"fade","duration":0.3},
+      "overlays": [{"type":"lower-third","title":"Matthew","subtitle":"Fewzen"}]
+    },
+    {
+      "id": "facts",
+      "duration": 3,
+      "visual": {"type":"graphic","template":"bars","title":"One meeting","items":[{"label":"Actions","value":8}]},
+      "transitionIn": {"type":"slideleft","duration":0.3}
+    }
+  ],
+  "thumbnail": {"sectionId":"facts","at":0.5}
+}
+```
+
+- **Upload first.** Send raw bytes to `POST /v1/media` with the media Content-Type and optional URL-encoded `X-File-Name`. Supported inputs are MP4, MOV, WebM, JPEG, PNG, WebP, GIF, MP3, WAV and M4A, up to 256 MiB. The response contains the `media_…` ID for `visual.asset`, overlays, logo, music or sound effects. Read `GET /v1/media` to reuse existing uploads.
+- **Sections.** `avatar` requires `speech.text` and uses local speech with RunPod neural video. It accepts `scene`, `angle`, `coverage`, `camera`, `framing`, `zoom` and `tracking` from the normal avatar controls. `speech` also accepts `delivery`, `takes`, `generator`, `mastering`, `language` and `pronunciation`. Masters render at 1920 × 1080 and 30 fps.
+- **Visual-only sections.** `title` supports `clean-intro`, `brand-card` and `end-card` with a headline, optional subheadline and logo. `graphic` supports `stat`, `bars` and `cards`. `spacer` is a plain colour. These require `duration`. `media` and `screen` use an uploaded image or video with `fit`, `zoom`, `focus`, `trimStart`, `trimEnd`, `volume` and `muted`. A screen section requires video.
+- **Design and sound.** Add `lower-third`, `text`, `callout` or `image` overlays to a section, with optional `at`, `duration` and `fade`. Transitions are `cut`, `fade`, `fadeblack`, `slideleft`, `wipeleft` and `circleopen`, with 0.1–2 seconds for non-cuts. The first section starts with a cut. Global `audio.music` supports gain, looping, fades and speech ducking. `audio.effects` places uploaded sounds at absolute timeline seconds.
+- **Revise efficiently.** `POST /v1/productions/{id}/sections/{sectionId}/regenerate` accepts replacement `duration`, `visual`, `speech`, `transitionIn` or `overlays`. It creates a new production and reuses unchanged avatar clips. A changed angle or overlay keeps the previous take when the speech is unchanged, so only the video work repeats. The original production remains available.
+- **Outputs.** Completed productions publish `video`, `audio`, `captions`, `vtt`, `thumbnail`, `timeline`, individual `section_<id>` clips and `bundle`. Download them with `GET /v1/files/{id}/{file}`.
+- **Limits.** The API currently offers Matthew in the existing photographic scenes and controls. Full-body actions, walking, prop manipulation, arbitrary new identities and other avatar renderers need purpose-built shots or adapters. Use a new production when changing the global format or music. Do not invent media IDs or claim that a queued production has rendered. Wait for `completed` and check each segment.
+
 ### Voice preview in another language
 
 ```json
@@ -208,6 +247,7 @@ Check HTTP 200 and a nonzero size using HEAD or GET. Test downloaded archives wi
 ## 7. Options and limits
 
 - **Local speech and hybrid.** Matthew is the only voice. Language codes are `en`, `es`, `it`, `de`, `fr`, `nl`, `pl`, `pt-BR`, `sv`. Supply the actual translated wording. Selecting a language does not translate the script. Use `classic` for non-English. English VoxCPM2 supports `conversational`, `presenter` and `storytelling` with 1–3 takes. Mastering is `standard` or `studio`. A pronunciation map such as `"pronunciation":{"Fewzen":"Few-zen"}` controls spoken spelling.
+- **Take A.** For English VoxCPM2 conversational narration with local speech, use `text` and keep related sentences in the same paragraph. The queue groups up to 210 characters per take with seed 217. Newlines add a 650 ms pause. Take A defaults to `voice.mastering: "warm"`. Omit mastering to follow the default or select `standard` for the original mix. Standalone 3D video keeps its original timing.
 - **Lines.** Each `line` is one spoken beat, up to 210 characters. `pace` is 0.8–1.2, `pause` is 160–2400 milliseconds, `seed` is an unsigned 32-bit integer. Read valid `cue`, `emotion` and `expression` values from capabilities. Expressions cannot force a precise neural pose. Local Detail and Live accept up to 30 lines. Hybrid supports up to 2,000 beats or 200,000 input text characters, subject to the request size limit. Hybrid takes split at up to 30 seconds, preferring pauses. A visible change in motion is possible at a join.
 - **Drafting.** Use `brief` instead of spoken text only when the caller wants a generated script. It requires local Ollama and the configured catalogue or an inline `source`. Review claims before using the draft.
 - **Hybrid video.** The 640px square portrait is composited and interpolated to 1080p30. Choose `camera.style` or `output.camera`, never both. Values are `fixed`, `edited`, `both` and `cinematic`. Edited cuts depend on available pauses. Cinematic applies a slow push. Face tracking stabilises framing. Use `framing` once, with `wide`, `medium` or `close`, or top-level numeric `zoom` from 1 to 1.3.

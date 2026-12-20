@@ -258,6 +258,15 @@ def master(folder, profile="standard"):
             "tfrequency=6600:tqfactor=1.4:threshold=0.035:ratio=2:range=4:attack=2:release=65,"
             "acompressor=threshold=0.08:ratio=1.8:attack=12:release=115:knee=3"
         )
+    elif profile == "warm":
+        effects = (
+            "aresample=96000,"
+            "equalizer=f=175:t=q:w=0.82:g=2.9,"
+            "equalizer=f=360:t=q:w=1:g=0.7,"
+            "equalizer=f=3100:t=q:w=0.95:g=-2.4,"
+            "equalizer=f=6300:t=q:w=1.3:g=-1.5,"
+            "acompressor=threshold=0.1:ratio=1.65:attack=12:release=110:knee=3"
+        )
     elif profile != "standard":
         raise ValueError("Unknown mastering profile")
     analysis = subprocess.run(

@@ -250,7 +250,7 @@ For the same result when retrying a submission, send a unique `Idempotency-Key` 
 }
 ```
 
-For new narration, supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks and sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30.
+For new narration, supply exactly one of `lines`, `text` and `brief`. Text splits on line breaks. Take A groups sentences within each paragraph. Other local styles split at sentence endings. Use lines for exact boundaries, 1–30 beats for Detail and Live, or up to 2,000 for 3D, each 1–210 characters. Pace is 0.8–1.2 and pause is 160–2400 ms. A Matthew voice seed is an optional unsigned 32-bit integer. Supply text or lines in the target language. A brief requests a new script in that language. Use a saved script's service references with its source catalogue. Nested avatar and voice settings take precedence over flat script fields, then the preset. Detail and Live output 1080p30.
 
 | Endpoint under /v1 | Purpose |
 |---|---|
@@ -276,13 +276,117 @@ Set `FEWZEN_GENERATION_WEBHOOK` to one approved HTTPS endpoint and `FEWZEN_WEBHO
 
 Run tests with `node --test fewzen/generation/generation.test.mjs fewzen/lab/film.test.mjs`.
 
+### Timeline productions
+
+`POST /v1/productions` creates one continuous film from a `timeline` of up to 120
+sections. Reads use `GET /v1/productions` and `GET /v1/productions/{id}`. The
+response includes aggregate progress and a `segments` entry for each section.
+Every production renders 1920 × 1080 at 30 fps.
+
+Upload video, images and audio as raw request bytes with `POST /v1/media` and a
+supported Content-Type. Set the optional URL-encoded `X-File-Name` header to keep
+the original name. MP4, MOV, WebM, JPEG, PNG, WebP, GIF, MP3, WAV and M4A are
+accepted up to 256 MiB. The response and `GET /v1/media` expose a `media_…` ID and
+content URL. Uploaded assets live under `.fewzen-avatar/generation/assets/`.
+
+| `visual.type` | Required controls | What renders |
+| --- | --- | --- |
+| `avatar` | `speech.text` | Local narration and RunPod neural video. Scene, angle, coverage, camera, framing, zoom and tracking follow the generation API. Delivery, takes, generator, mastering and language are available inside `speech`. |
+| `title` | `duration`, `visual.headline` | Animated title or end card. Templates are `clean-intro`, `brand-card` and `end-card`; add `subheadline`, `logo`, `background`, `accent` and `textColor`. |
+| `graphic` | `duration` and template fields | `stat` uses `value` and `label`. `bars` uses `items` with `label` and `value`. `cards` uses `items` with `title` and `text`. Add an optional `title` and `subtitle`. |
+| `media` | `visual.asset` | An uploaded image or video. Control `fit` (`contain` or `cover`), `zoom` (1–2), `focus` (`x`/`y` from 0–1), `trimStart`, `trimEnd`, `volume` and `muted`. The source duration is used when `duration` is omitted. |
+| `screen` | `visual.asset`, video | A screen recording with the same framing, zoom and audio controls. Add callout, text or image overlays for emphasis. |
+| `spacer` | `duration` | A plain colour card using `visual.color`. |
+
+Sections can include `transitionIn`: `cut`, `fade`, `fadeblack`, `slideleft`,
+`wipeleft` or `circleopen`. Non-cut transitions run for 0.1–2 seconds and overlap
+the adjoining sections. The first section starts with a cut.
+
+Each section accepts up to 12 overlays. `lower-third` uses `title` and optional
+`subtitle`. `text` uses `text` plus optional `size`, `color` and `background`.
+`callout` uses `title` and `text`. `image` uses an uploaded `asset` and optional
+`width` and `opacity`. Overlays support `position`, `at`, `duration` and `fade`.
+Positions are `top-left`, `top-center`, `top-right`, `middle-left`, `center`,
+`middle-right`, `bottom-left`, `bottom-center` and `bottom-right`.
+
+`audio.music` takes an audio `asset`, `gain` in dB, `duck`, `loop` and
+`fadeIn`/`fadeOut` seconds. Ducking lowers music while speech is present. Add up
+to 30 `audio.effects`, each with `asset`, `at` in timeline seconds and `gain`.
+Avatar speech uses the current Warm Take A default unless `speech.mastering`
+overrides it.
+
+`thumbnail` can choose `sectionId` and `at` seconds inside that section. It
+defaults to a frame near the start.
+
+```json
+{
+  "title": "Fewzen introduction",
+  "timeline": [
+    {
+      "id": "opening",
+      "duration": 3,
+      "visual": {"type":"title","template":"clean-intro","headline":"Meetings, remembered."}
+    },
+    {
+      "id": "host",
+      "visual": {"type":"avatar","scene":"podcast","angle":"host"},
+      "speech": {"text":"Your meetings contain decisions, ideas and commitments. Fewzen remembers all of it."},
+      "transitionIn": {"type":"fade","duration":0.3},
+      "overlays": [{"type":"lower-third","title":"Matthew","subtitle":"Fewzen"}]
+    },
+    {
+      "id": "facts",
+      "duration": 4,
+      "visual": {
+        "type":"graphic",
+        "template":"bars",
+        "title":"One meeting, every outcome",
+        "items": [
+          {"label":"Decisions","value":8},
+          {"label":"Actions","value":12}
+        ]
+      },
+      "transitionIn": {"type":"slideleft","duration":0.3}
+    }
+  ]
+}
+```
+
+Avatar sections become ordinary child generation jobs in the same queue. The
+production waits until every child clip completes. The local composition worker
+then renders title, graphic and media sections, applies overlays, joins the
+timeline, mixes music and effects and writes the final files. Independent
+normalized sections are cached by their content fingerprint under
+`.fewzen-avatar/generation/section-cache/`.
+
+Completed files include `video`, `audio`, `captions`, `vtt`, `thumbnail`,
+`timeline`, one `section_<id>` clip per section and `bundle`. The resolved
+`timeline.json` records exact starts, ends and cache reuse.
+
+Create a revision with:
+
+`POST /v1/productions/{id}/sections/{sectionId}/regenerate`
+
+The body can replace `duration`, `visual`, `speech`, `transitionIn` or
+`overlays`. Unchanged avatar sections reuse their completed child job. A changed
+angle, camera or overlay with identical speech uses `recordingFrom` for the old
+section, preserving the narration while rendering the new picture. The original
+production stays intact. Production pause, resume, promote, cancel and retry
+actions are at `POST /v1/productions/{id}/{action}`.
+
+Timeline graphics require Pillow in the local audio environment. It is included
+in `fewzen/lab/setup.sh`; an existing environment can install `pillow==13.0.0`.
+The current renderer supports Matthew in the registered photographic scenes.
+Walking, prop manipulation and other full-body actions still require named
+avatar performances or an additional renderer adapter.
+
 ### Audio mastering
 
 Use **Voice, appearance & delivery → Audio mastering** or send
 `"voice": {"name": "matthew", "mastering": "studio"}` on audio or video jobs.
-The default `standard` preserves the original mix. Studio trims low mids, adds
+Take A defaults to `warm`, which adds body and softens the upper mids. Other local deliveries default to `standard`, the original mix. Studio trims low mids, adds
 speech presence, dynamically softens sibilance and uses gentler compression.
-Both target −18 LUFS and limit peaks. The mix applies to narration WAV, M4A and
+All three target −18 LUFS and limit peaks. The mix applies to narration WAV, M4A and
 video soundtracks. The separate voice.wav animation track is unchanged.
 
 ### Matthew delivery
@@ -301,7 +405,8 @@ Other languages keep their existing Qwen or OmniVoice mapping.
 ```
 
 Choose conversational, presenter or storytelling. For a brief this also guides local drafting.
-Supplied wording is preserved. Use lines to keep related sentences together for delivery.
+Take A is the default conversational VoxCPM2 delivery for local English audio, Detail, Live and neural video with local narration. It uses seed 217 and normal pace. The standalone 3D video engine keeps its existing sentence timing.
+With `text`, related sentences share a take up to 210 characters. Automatic cuts allow 440 ms after questions, 320 ms after other sentences and 220 ms inside sentences. A new line requests a 650 ms pause. Use `lines` to set exact boundaries, seeds and timing.
 Each additional take increases synthesis time. With 1–3 takes per line the queue ranks
 valid candidates by pace, dynamics, gaps and clipping. This is an acoustic estimate.
 It cannot verify the script or guarantee a human preference. See timing.json for
@@ -326,8 +431,41 @@ For successful checked lines, timing.json includes `selection.greetingVerified`,
 `selection.seed` and `selection.rejectedGreetings` (rejected seeds). Regenerating
 an earlier, unchecked job re-evaluates the cached voice takes.
 
-### DeepSeek chat on the queue GPU
+### Chat on the queue GPU
 
-Use the private `.fewzen-avatar/cloud-queue/deepseek.env` file for the current HTTPS base URL, bearer key, model alias and stable Mac loopback URL. Keep these client settings separate from the project's OpenAI credentials. The local relay only accepts loopback connections. On other machines use the HTTPS URL. Queue pod launches refresh that URL and retain the key while the file exists. The chat service can take several minutes to install after allocation.
+Use the private `.fewzen-avatar/cloud-queue/deepseek.env` file for the HTTPS URL, bearer key, model and Mac loopback URL. The filename is retained for existing clients. Keep these settings separate from OpenAI credentials. New queue pods refresh the HTTPS URL and reuse the key. Use the HTTPS URL from other machines.
 
-Use `GET /v1/models` or `POST /v1/chat/completions` with the same bearer key. DeepSeek-R1-Distill-Qwen-7B Q4_K_M accepts text messages, one request at a time, with optional streaming and 8,192 tokens shared between prompt and answer. Responses can include reasoning tags. Tools and the Responses API are unsupported. A video job takes priority and may interrupt an active completion after 15 seconds. New chat requests use CPU during rendering. Retry busy or interrupted calls later. The GPU timer still applies to chat.
+The direct endpoint and the Mac relay at `http://127.0.0.1:8791/v1` support authenticated `GET /models` and `POST /chat/completions`. The worker lists each model once its weights are verified. It serves one text request at a time. Both models use Q4_K_M weights.
+
+| Model | Use | Behavior |
+| --- | --- | --- |
+| `qwen3-coder` | Default for coding | Qwen3-Coder-30B-A3B-Instruct uses 39 GPU layers to leave room for the resident video engine. It streams text. |
+| `qwen3-14b` | Tasks that need native thinking | Qwen3-14B starts in thinking mode. The worker withholds intermediate text and releases the final answer after thinking finishes. The output budget includes thinking tokens. |
+
+Switching models unloads the previous model and loads the selected one. Allow time for the first request after a switch. A video job can interrupt GPU inference after 15 seconds. New direct Chat Completions requests during rendering use CPU. The Codex bridge checks the video queue before each inference, sends keepalives while waiting and retries interrupted inference up to twice. It discards partial model output before retrying. It does not replay shell calls. Waiting for a busy worker stops after 30 minutes or at the pod deadline, whichever comes first. Retry interrupted or busy requests when the worker is free. The worker limits each inference to 15 minutes, and the pod timer still applies. A high effort task may make several requests. Requests do not extend the rental.
+
+### Codex on this Mac
+
+Use `http://127.0.0.1:8792/v1` with `wire_api = "responses"` and the same bearer key. The remote provider reads it from `deepseek.env` using command authentication. The loopback bridge follows the current pod automatically. Its model catalog is available even when the GPU is offline. Generating a response needs a running queue pod. On this endpoint, legacy `deepseek-r1` and built-in `gpt-*` labels select `qwen3-coder`. Choose `qwen3-14b` explicitly for native thinking.
+
+Select a model and effort in Codex or run a single task with these options.
+
+```sh
+codex -m qwen3-coder -c 'model_reasoning_effort="high"'
+codex -m qwen3-14b -c 'model_reasoning_effort="xhigh"'
+```
+
+For direct Responses requests, set `"reasoning": {"effort":"high"}`. The Mac bridge applies these workflow settings. They do not turn on native thinking in the coding model. The direct Chat Completions route does not run the extra passes.
+
+| Effort | Shell calls per user turn | Output cap per inference | Extra steps |
+| --- | ---: | ---: | --- |
+| Low | 12 | 4,096 | Quick response |
+| Medium (default) | 24 | 8,192 | Inspect, implement and test |
+| High | 40 | 8,192 | Initial plan when shell tools are available, then one evidence review before the final answer |
+| Extra High (`xhigh`) | 60 | 8,192 | High plus a second review for missed requirements and edge cases |
+
+The same selected model performs the reviews. Planning and review have no shell access. If a pass returns a command or malformed response, the bridge discards it and records the phase in `metadata.skipped_passes`. A failed plan leaves the original request intact. A failed review preserves the last valid answer. They can check reported results against the transcript but cannot independently run tests. Check command output for important operations. The bridge reports effort, command limit, planning and review counts in response metadata. It omits token usage when a combined count is unavailable.
+
+Each model has a 32,768-token context window shared by input and output. The worker reserves space for generation using the selected model's tokenizer, shortens long tool outputs, then drops older exchanges and older pairs of commands and results if necessary. It preserves system instructions and the current request. If these alone exceed the budget, split the task. Keep credentials out of prompts and command output because Codex sends that context to the pod.
+
+The bridge exposes only Codex's `exec_command` tool, directly or through `functions.exec`. Codex controls the sandbox and approvals. A sandbox denial stops tool execution for the turn. Images and native MCP calls are unsupported. The bridge buffers each worker reply before emitting Responses events. The per-user LaunchAgent runs `node fewzen/generation/codex-bridge.mjs`. To reload after edits, run `launchctl kickstart -k gui/$(id -u)/com.fewzen.codex-deepseek`.

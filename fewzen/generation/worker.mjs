@@ -125,14 +125,23 @@ async function produce(job) {
         const source =
           script.source ?? JSON.parse(await readFile(join(local, 'films/pilot/catalogue.json'), 'utf8'))
         const draft = await draftScript(source, job.brief, fetch, script.language, job.speech?.delivery)
-        script = resolveJob({
-          ...script,
-          ...(hybrid ? { engine: '3d' } : {}),
-          source: draft.source,
-          title: script.title === 'Untitled film' ? draft.title : script.title,
-          lines: draft.lines,
-          preset: job.preset,
-        }).script
+        script = resolveJob(
+          {
+            ...script,
+            ...(hybrid ? { engine: '3d' } : {}),
+            source: draft.source,
+            title: script.title === 'Untitled film' ? draft.title : script.title,
+            voice: {
+              name: script.voice,
+              generator: job.speech?.generator,
+              delivery: job.speech?.delivery,
+              takes: job.speech?.takes,
+            },
+            lines: draft.lines,
+            preset: job.preset,
+          },
+          { neural: hybrid },
+        ).script
         if (hybrid) script.engine = 'neural'
       }
       await save(
@@ -385,8 +394,28 @@ async function produce(job) {
       if (/^\.?part-\d+[.-]/.test(file)) await rm(path(file), { force: true })
   await save('result.json', JSON.stringify({ files, duration }))
 }
+
+async function produceProduction(job) {
+  update('Composing timeline', 1)
+  const child = spawn(join(local, 'lab/venv/bin/python'), ['-u', 'fewzen/generation/timeline.py', dir], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    if (line.startsWith('@@PROGRESS ')) {
+      const message = JSON.parse(line.slice(11))
+      process.send?.(message)
+    } else console.log(line)
+  })
+  await new Promise((ok, fail) => {
+    child.once('error', fail)
+    child.once('close', (code) => (code === 0 ? ok() : fail(Error('Timeline composition failed'))))
+  })
+}
+
 try {
-  await produce(await read('job.json'))
+  const job = await read('job.json')
+  if (job.kind === 'production') await produceProduction(job)
+  else await produce(job)
 } catch (e) {
   console.error(e)
   process.exitCode = 1

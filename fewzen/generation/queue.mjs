@@ -9,7 +9,8 @@ import { fork } from 'node:child_process'
 import { join } from 'node:path'
 import { rmSync, mkdirSync, readFileSync, writeFileSync, openSync, closeSync, existsSync } from 'node:fs'
 import { resolveSubmission } from './routing.mjs'
-import { check } from './options.mjs'
+import { check, keys } from './options.mjs'
+import { compileProduction, mediaAsset } from './production.mjs'
 
 const rank = { high: 0, normal: 1, low: 2 }
 const order = (a, b) => rank[a.job.priority] - rank[b.job.priority] || a.order - b.order
@@ -108,7 +109,69 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       scheduledAt: at || undefined,
       position: list.indexOf(j) + 1 || undefined,
       duration: j.result?.duration,
+      kind: j.job.kind === 'production' ? 'production' : undefined,
+      segments:
+        j.job.kind === 'production'
+          ? j.job.manifest.sections.map((section) => {
+              const child = section.jobId ? jobs.get(section.jobId) : undefined
+              const state = j.sectionStates?.[section.id]
+              const result = j.result?.sections?.find((item) => item.id === section.id)
+              return {
+                id: section.id,
+                type: section.type,
+                ...(section.jobId ? { jobId: section.jobId } : {}),
+                status:
+                  child?.status ??
+                  result?.status ??
+                  state?.status ??
+                  (j.status === 'completed' ? 'completed' : j.status === 'failed' ? 'failed' : 'queued'),
+                progress: child?.progress ?? result?.progress ?? state?.progress ?? 0,
+                stage: child?.stage ?? state?.stage,
+                duration: result?.duration ?? child?.result?.duration ?? section.duration,
+                error: child?.error,
+              }
+            })
+          : undefined,
       files,
+    }
+  }
+
+  function requestHash(value) {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  }
+  function priorRequest(key, hash) {
+    if (key === undefined) return null
+    check(/^[\w.-]{1,128}$/.test(key), 'Invalid Idempotency-Key')
+    const previous = db.prepare('SELECT * FROM requests WHERE key=?').get(key)
+    if (!previous) return null
+    check(previous.hash === hash, 'Key already used for different input', 409)
+    return JSON.parse(previous.ids).map(get)
+  }
+  function productionChildren(j) {
+    return (j.job.manifest?.sections ?? [])
+      .filter((section) => section.jobId)
+      .map((section) => [section, jobs.get(section.jobId)])
+  }
+  function dependenciesReady(j) {
+    return (
+      j.job.kind !== 'production' || productionChildren(j).every(([, child]) => child?.status === 'completed')
+    )
+  }
+  function syncProductions() {
+    for (const parent of jobs.values()) {
+      if (parent.job.kind !== 'production' || parent.status !== 'queued') continue
+      const failed = productionChildren(parent).find(
+        ([, child]) => !child || ['failed', 'cancelled', 'paused'].includes(child.status),
+      )
+      if (!failed) continue
+      const [section, child] = failed
+      parent.status = 'failed'
+      parent.stage = 'Section failed'
+      parent.error =
+        'Section ' + section.id + (child?.error ? ': ' + child.error : ' was stopped before composition')
+      parent.finished = Date.now()
+      notify(parent)
+      save(parent)
     }
   }
   function submit(items, key, parent) {
@@ -192,6 +255,111 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     for (const j of batch) jobs.set(j.id, j)
     return batch
   }
+
+  // A production is a parent record plus ordinary generation jobs for its
+  // avatar sections. The parent runs once those clips exist.
+  function submitProduction(input, key, previous = null) {
+    check(input && typeof input === 'object' && !Array.isArray(input), 'Supply a production object')
+    const hash = requestHash(input)
+    const prior = priorRequest(key, hash)
+    if (prior) return prior[0]
+    validateHook(input.webhook)
+    const compiled = compileProduction(input, { getAsset: (id) => mediaAsset(root, id) })
+    const oldSections = new Map(
+      (previous?.job?.manifest?.sections ?? []).map((section) => [section.id, section]),
+    )
+    const writes = []
+    for (const section of compiled.sections) {
+      if (section.type !== 'avatar') continue
+      const existing = oldSections.get(section.id)
+      let generation = section.generation
+      if (existing?.jobId && existing.fingerprint === section.fingerprint) {
+        section.jobId = existing.jobId
+        continue
+      }
+      // A changed angle or overlay can reuse an earlier completed voice take.
+      const oldJob = existing?.jobId ? jobs.get(existing.jobId) : null
+      if (
+        oldJob?.status === 'completed' &&
+        oldJob.result?.files?.audio &&
+        JSON.stringify(existing.speech) === JSON.stringify(section.speech)
+      ) {
+        const { text: ignoredText, voice: ignoredVoice, ...visual } = generation
+        generation = { ...visual, recordingFrom: oldJob.id }
+      }
+      writes.push({ section, generation })
+    }
+    const children = writes.length
+      ? submit(
+          writes.map((item) => item.generation),
+          undefined,
+        )
+      : []
+    for (const [index, item] of writes.entries()) item.section.jobId = children[index].id
+    for (const section of compiled.sections) delete section.generation
+    const parent = {
+      id: 'prod_' + randomUUID(),
+      input,
+      job: {
+        kind: 'production',
+        script: { title: compiled.title, engine: 'production', voice: 'matthew', language: 'en' },
+        mode: 'video',
+        worker: 'local',
+        priority: compiled.priority,
+        at: 0,
+        manifest: compiled,
+      },
+      status: 'queued',
+      stage: children.length ? 'Waiting for sections' : 'Waiting for composition',
+      progress: 0,
+      created: Date.now(),
+      order: jobs.size + children.length,
+      attempts: 0,
+      sectionStates: Object.fromEntries(
+        compiled.sections
+          .filter((section) => !section.jobId)
+          .map((section) => [section.id, { status: 'queued', progress: 0 }]),
+      ),
+    }
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      save(parent)
+      if (key) db.prepare('INSERT INTO requests VALUES(?,?,?)').run(key, hash, JSON.stringify([parent.id]))
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    jobs.set(parent.id, parent)
+    notify(parent)
+    return parent
+  }
+
+  function regenerateProduction(id, sectionId, changes, key) {
+    const previous = get(id)
+    check(previous.job.kind === 'production', 'Choose a production', 409)
+    check(previous.status === 'completed', 'Wait for the production to finish before revising a section', 409)
+    check(changes && typeof changes === 'object' && !Array.isArray(changes), 'Use a JSON object')
+    const input = structuredClone(previous.input)
+    const index = input.timeline.findIndex((section) => section.id === sectionId)
+    check(index >= 0, 'Unknown section', 404)
+    const old = input.timeline[index]
+    keys(changes, ['duration', 'visual', 'speech', 'transitionIn', 'overlays'])
+    check(
+      !changes.visual || !changes.visual.type || changes.visual.type === old.visual.type,
+      'Keep the section type',
+    )
+    input.timeline[index] = {
+      ...old,
+      ...changes,
+      id: sectionId,
+      visual: changes.visual ? { ...old.visual, ...changes.visual } : old.visual,
+      ...(changes.speech ? { speech: { ...(old.speech ?? {}), ...changes.speech } } : {}),
+    }
+    if (old.speech === undefined && changes.speech === undefined) delete input.timeline[index].speech
+    delete input.webhook
+    return submitProduction(input, key, previous)
+  }
   function kill(child, signal) {
     if (!child.pid) return
     try {
@@ -224,7 +392,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
   // Only exact repeats from this process can reuse the whole render.
   // Drafts, titles and changes to any visual or audio option invalidate this key.
   function cacheKey(job) {
-    if (job.brief || job.mode === 'script') return null
+    if (job.kind === 'production' || job.brief || job.mode === 'script') return null
     const { at, priority, reference, review, captions, audio, reuseAudio, reuseVideo, ...recipe } = job
     return createHash('sha256').update(JSON.stringify(recipe)).digest('hex')
   }
@@ -234,7 +402,8 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
   const cloudRunning = () => [...active.keys()].some(remote)
   function tick() {
     if (stopping) return
-    const candidates = waiting()
+    syncProductions()
+    const candidates = waiting().filter(dependenciesReady)
     cloud?.touch(cloudRunning() || (!paused && candidates.some((j) => remote(j) && cloud.ready(j.job))))
     if (paused) return
     const locals = localJobs()
@@ -285,8 +454,14 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       const slot = { child }
       active.set(j, slot)
       const control = new AbortController()
-      const report = ({ stage, progress, etaSeconds, renderFps, timing, reused }) => {
+      const report = ({ stage, progress, etaSeconds, renderFps, timing, reused, segment }) => {
         if (active.get(j) !== slot || j.status !== 'running' || stopping) return
+        if (segment && j.sectionStates?.[segment.id]) {
+          j.sectionStates[segment.id] = {
+            status: segment.status ?? j.sectionStates[segment.id].status,
+            progress: segment.progress ?? j.sectionStates[segment.id].progress,
+          }
+        }
         if (timing) {
           Object.assign(j.timings, timing)
           if (reused) j.reuse = reused
@@ -362,7 +537,11 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
           try {
             if (code !== 0) throw Error('Worker stopped')
             j.result = JSON.parse(readFileSync(join(folder, 'result.json')))
-            j.title = JSON.parse(readFileSync(join(folder, 'script.json'))).title
+            try {
+              j.title = JSON.parse(readFileSync(join(folder, 'script.json'))).title
+            } catch {
+              j.title ??= j.job.script.title
+            }
             j.status = 'completed'
             if (key) completed.set(key, j.id)
             j.progress = 100
@@ -398,6 +577,9 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     if (['retry', 'resume', 'promote'].includes(op)) checkVideo(j.job)
     if (op === 'cancel') {
       check(['running', 'queued', 'paused'].includes(j.status), 'Cannot cancel this job', 409)
+      if (j.job.kind === 'production')
+        for (const [, child] of productionChildren(j))
+          if (child && ['running', 'queued', 'paused'].includes(child.status)) action(child, 'cancel')
       if (j.status === 'running') {
         j.status = 'cancelling'
         kill(active.get(j).child, 'SIGTERM')
@@ -423,6 +605,9 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       )
       j.status = 'queued'
       if (op === 'retry') {
+        if (j.job.kind === 'production')
+          for (const [, child] of productionChildren(j))
+            if (child && ['failed', 'cancelled'].includes(child.status)) action(child, 'retry')
         delete j.prepared
         delete j.rendered
       }
@@ -436,6 +621,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     return view(j)
   }
   const timer = setInterval(() => {
+    syncProductions()
     tick()
     void sendPending()
   }, 500)
@@ -444,6 +630,8 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     cloudRunning,
     view,
     submit,
+    submitProduction,
+    regenerateProduction,
     dir,
     action,
     list() {

@@ -119,7 +119,7 @@ if (action === 'deepseek' || action === 'chat-key') {
     [
       'OPENAI_BASE_URL=' + url + '/v1',
       'OPENAI_API_KEY=' + key,
-      'OPENAI_MODEL=deepseek-r1',
+      'OPENAI_MODEL=qwen3-coder',
       'FEWZEN_LOCAL_BASE_URL=http://127.0.0.1:8791/v1',
       '',
     ].join('\n'),

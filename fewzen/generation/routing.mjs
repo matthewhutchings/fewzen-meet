@@ -201,7 +201,7 @@ function normalize(input, get) {
   const view = camera?.style ?? output.camera ?? (camera?.movement ? 'cinematic' : 'edited')
   check(!camera?.movement || view === 'cinematic', 'Slow push requires cinematic camera')
   check(!local.room || output.background !== 'transparent', 'Choose a room or transparency')
-  const result = resolveJob({ ...local, engine: '3d', output: { ...output, camera: view } })
+  const result = resolveJob({ ...local, engine: '3d', output: { ...output, camera: view } }, { neural: true })
   if (source) {
     if (
       (scene && (source.job.coverage ?? 'face') !== framingArea) ||

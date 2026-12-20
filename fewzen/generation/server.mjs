@@ -1,10 +1,10 @@
 import { networkInterfaces } from 'node:os'
 import { BlockList, isIPv4 } from 'node:net'
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import { join, resolve, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFile, writeFile, stat, mkdir, rm } from 'node:fs/promises'
+import { readFile, writeFile, stat, mkdir, rm, open, rename, readdir } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -17,6 +17,7 @@ import { recordingCopy } from './routing.mjs'
 import { queue } from './queue.mjs'
 import { apiCapabilities as capabilities } from './video-policy.mjs'
 import { check, keys } from './options.mjs'
+import { productionCapabilities, mediaAsset } from './production.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const mime = {
@@ -24,13 +25,34 @@ const mime = {
   '.txt': 'text/plain',
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
   '.m4a': 'audio/mp4',
   '.wav': 'audio/wav',
   '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.html': 'text/html',
   '.srt': 'text/plain',
   '.vtt': 'text/vtt',
   '.zip': 'application/zip',
+}
+
+const mediaTypes = {
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/mp4': 'm4a',
 }
 
 async function body(req, limit = 512 * 1024) {
@@ -108,6 +130,101 @@ async function asset(req, home) {
   } finally {
     await rm(tmp, { force: true })
   }
+}
+
+export async function uploadMedia(req, home, limit = 256 * 1024 * 1024) {
+  const mimeType = req.headers['content-type']?.split(';')[0]
+  const ext = mediaTypes[mimeType]
+  check(ext, 'Use MP4, MOV, WebM, JPEG, PNG, WebP, GIF, MP3, WAV or M4A', 415)
+  const id = 'media_' + randomBytes(12).toString('hex')
+  await mkdir(join(home, 'assets'), { recursive: true })
+  const temp = join(home, 'assets', id + '.upload')
+  const hash = createHash('sha256')
+  let size = 0
+  const handle = await open(temp, 'wx', 0o600)
+  let uploadError
+  try {
+    for await (const chunk of req) {
+      size += chunk.length
+      check(size <= limit, 'Media file exceeds 256 MiB', 413)
+      hash.update(chunk)
+      await handle.write(chunk)
+    }
+  } catch (error) {
+    uploadError = error
+  } finally {
+    await handle.close()
+  }
+  if (uploadError) {
+    await rm(temp, { force: true })
+    throw uploadError
+  }
+  check(size > 0, 'Media file is empty')
+  let metadata
+  try {
+    const run = promisify(execFile)
+    const { stdout } = await run(
+      'ffprobe',
+      ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', temp],
+      { maxBuffer: 4 << 20 },
+    )
+    const probed = JSON.parse(stdout)
+    const video = probed.streams?.find((stream) => stream.codec_type === 'video')
+    const audio = probed.streams?.find((stream) => stream.codec_type === 'audio')
+    let kind = mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('audio/') ? 'audio' : 'video'
+    const formatName = String(probed.format?.format_name ?? '')
+    if (kind === 'image' && !/(png_pipe|jpeg_pipe|webp_pipe|gif|image2)/.test(formatName))
+      check(false, 'The image file is not a supported picture')
+    if (kind === 'video' && /_pipe/.test(formatName))
+      check(false, 'The video file does not contain a video container')
+    if (kind === 'video' && !video) check(false, 'The video file has no picture stream')
+    if (kind === 'audio' && !audio) check(false, 'The audio file has no sound stream')
+    const durationValue = Number(probed.format?.duration)
+    if (kind !== 'image')
+      check(Number.isFinite(durationValue) && durationValue > 0, 'Media duration is missing')
+    let name = 'upload.' + ext
+    if (typeof req.headers['x-file-name'] === 'string') {
+      try {
+        name =
+          decodeURIComponent(req.headers['x-file-name'])
+            .replace(/[^\w .()-]/g, '_')
+            .slice(0, 120) || name
+      } catch {
+        // Keep the generated name when the optional display name is malformed.
+      }
+    }
+    metadata = {
+      id,
+      file: id + '.' + ext,
+      name,
+      kind,
+      mime: mimeType,
+      size,
+      sha256: hash.digest('hex'),
+      width: video?.width,
+      height: video?.height,
+      duration: kind === 'image' ? null : Math.round(durationValue * 1000) / 1000,
+    }
+    await rename(temp, join(home, 'assets', metadata.file))
+    await writeFile(join(home, 'assets', id + '.json'), JSON.stringify(metadata, null, 2) + '\n')
+  } catch (error) {
+    await rm(temp, { force: true })
+    if (error.status) throw error
+    check(false, 'Cannot read media file')
+  }
+  return publicMedia(metadata)
+}
+function publicMedia(metadata) {
+  const { file, ...safe } = metadata
+  return { ...safe, url: '/v1/media/' + metadata.id + '/content' }
+}
+async function listMedia(home) {
+  const names = await readdir(join(home, 'assets')).catch(() => [])
+  const items = []
+  for (const name of names)
+    if (/^media_[a-f0-9]{24}\.json$/.test(name))
+      items.push(publicMedia(JSON.parse(await readFile(join(home, 'assets', name), 'utf8'))))
+  return items.sort((a, b) => a.id.localeCompare(b.id))
 }
 export function subnet(address, prefix) {
   check(
@@ -214,11 +331,24 @@ export async function start(home, port, address, cloud = null) {
         }
         if (path === '/v1/health') return send({ ready: true, running: q.list().running })
         if (path === '/v1/queue' || path === '/v1/generations') return send(q.list())
-        if (path === '/v1/capabilities') return send(capabilities)
+        if (path === '/v1/capabilities') return send({ ...capabilities, production: productionCapabilities })
         if (path === '/v1/openapi.json') return send(spec)
         if (path === '/v1/presets') return send(capabilities.presets)
         if (path === '/v1/avatars') return send(capabilities.portrait)
         if (path === '/v1/voices') return send(capabilities.voice)
+        if (path === '/v1/media') return send(await listMedia(home))
+        if ((m = path.match(/^\/v1\/media\/(media_[a-f0-9]{24})(\/content)?$/))) {
+          const item = mediaAsset(home, m[1])
+          check(item, 'Media asset unavailable', 404)
+          if (!m[2]) return send(publicMedia(item))
+          return await download(req, res, join(home, 'assets', item.file), item.file)
+        }
+        if (path === '/v1/productions') return send(q.list().jobs.filter((job) => job.kind === 'production'))
+        if ((m = path.match(/^\/v1\/productions\/([\w-]+)(\/input)?$/))) {
+          const job = q.get(m[1])
+          check(job.job.kind === 'production', 'Unknown production', 404)
+          return send(m[2] ? job.input : q.view(job))
+        }
         if ((m = path.match(/^\/v1\/generations\/([\w-]+)\/recording-copy$/))) {
           const source = q.get(m[1])
           check(source.status === 'completed' && source.result.files.audio, 'No saved narration')
@@ -228,7 +358,7 @@ export async function start(home, port, address, cloud = null) {
           const j = q.get(m[1])
           return send(m[2] ? j.input : q.view(j))
         }
-        if ((m = path.match(/^\/v1\/files\/([\w-]+)\/([\w.]+)$/))) {
+        if ((m = path.match(/^\/v1\/files\/([\w-]+)\/([\w.-]+)$/))) {
           const j = q.get(m[1]),
             name = m[2]
           check(
@@ -241,8 +371,18 @@ export async function start(home, port, address, cloud = null) {
       }
       if (post) {
         if (path === '/v1/assets') return send(await asset(req, home), 201)
+        if (path === '/v1/media') return send(await uploadMedia(req, home), 201)
         const data = await json(req)
         if (path === '/v1/generations') return send(q.view(q.submit([data], idem)[0]), 202)
+        if (path === '/v1/productions') return send(q.view(q.submitProduction(data, idem)), 202)
+        if ((m = path.match(/^\/v1\/productions\/([\w-]+)\/sections\/([a-z][a-z0-9_-]*)\/regenerate$/)))
+          return send(q.view(q.regenerateProduction(m[1], m[2], data, idem)), 202)
+        if ((m = path.match(/^\/v1\/productions\/([\w-]+)\/(cancel|retry|pause|resume|promote)$/))) {
+          const job = q.get(m[1])
+          check(job.job.kind === 'production', 'Unknown production', 404)
+          keys(data, [])
+          return send(q.view(q.action(job, m[2])))
+        }
         if (path === '/v1/batches') {
           keys(data, ['jobs'])
           return send({ jobs: q.submit(data.jobs, idem).map((j) => q.view(j)) }, 202)

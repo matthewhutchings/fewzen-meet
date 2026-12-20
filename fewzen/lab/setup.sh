@@ -7,7 +7,7 @@ lab=.fewzen-avatar/lab
 mkdir -p "$lab/kokoro" "$lab/qwen/speech_tokenizer"
 if [[ ! -s .fewzen-avatar/wide/business-idle.mp4 ]]; then bash fewzen/avatar/setup.sh --wide; fi
 [[ -x "$lab/venv/bin/python" ]] || uv venv --no-project -p 3.12 "$lab/venv"
-uv pip install -p "$lab/venv/bin/python" mlx-audio==0.6.12 kokoro-onnx==0.6.1 onnx==1.24.0 onnxruntime==1.32.0 soundfile==0.14.0
+uv pip install -p "$lab/venv/bin/python" mlx-audio==0.6.12 kokoro-onnx==0.6.1 onnx==1.24.0 onnxruntime==1.32.0 soundfile==0.14.0 pillow==13.0.0
 fetch_model(){
   if [[ ! -s "$2" ]]; then
     curl -fsSL --retry 3 "$1" -o "$2.part"

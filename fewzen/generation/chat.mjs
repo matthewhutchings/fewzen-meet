@@ -15,11 +15,11 @@ export async function chat(req, res, path, body) {
     'utf8',
   ).catch(() => '')
   const key = parseEnv(config).OPENAI_API_KEY
-  check(key, 'DeepSeek unavailable', 503)
+  check(key, 'Queue chat unavailable', 503)
   const expected = Buffer.from('Bearer ' + key),
     auth = Buffer.from(req.headers.authorization ?? '')
   check(auth.length === expected.length && timingSafeEqual(auth, expected), 'Invalid API key', 401)
-  const data = req.method === 'POST' ? await body(req, 262144) : undefined
+  const data = req.method === 'POST' ? await body(req, 4194304) : undefined
   const controller = new AbortController()
   res.on('close', () => controller.abort())
   const upstream = await fetch('https://' + s.id + '-8080.proxy.runpod.net' + path, {
@@ -27,9 +27,9 @@ export async function chat(req, res, path, body) {
     redirect: 'error',
     body: data,
     headers: { Authorization: req.headers.authorization, 'Content-Type': 'application/json' },
-    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(310000)]),
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(915000)]),
   }).catch(() => null)
-  check(upstream, 'DeepSeek unavailable', 503)
+  check(upstream, 'Queue chat unavailable', 503)
   const type = upstream.headers.get('content-type') ?? ''
   check(type.startsWith('application/json') || type.startsWith('text/event-stream'), 'Worker connecting', 503)
   res.writeHead(upstream.status, { 'Content-Type': type, 'Cache-Control': 'no-store' })

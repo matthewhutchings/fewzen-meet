@@ -437,13 +437,15 @@
               >
               <label
                 >Audio mastering<select id="mastering">
+                  <option value="">Automatic · warm for Take A</option>
+                  <option value="warm">Warm · fuller voice</option>
                   <option value="standard">Standard · original mix</option>
                   <option value="studio">Studio · clearer speech</option>
                 </select></label
               >
               <label
                 >Delivery<select id="delivery">
-                  <option value="conversational">Conversational</option>
+                  <option value="conversational">Conversational · Take A</option>
                   <option value="presenter">Presenter</option>
                   <option value="storytelling">Storytelling</option>
                 </select></label
@@ -706,7 +708,7 @@
         worker: 'local',
         preset: $('preset').value,
         voice: {
-          mastering: $('mastering').value,
+          ...($('mastering').value ? { mastering: $('mastering').value } : {}),
           generator: $('generator').value,
           ...($('generator').value === 'voxcpm2'
             ? { delivery: $('delivery').value, takes: +$('takes').value }
@@ -784,11 +786,11 @@
               ? 'Up to 2,000 lines. Long sentences split at word boundaries.'
               : 'Up to 30 lines, 210 characters each.'
       $('content').placeholder =
-        mode === 'brief' ? 'Describe your audience and idea.' : 'Write a sentence per line.'
+        mode === 'brief' ? 'Describe your audience and idea.' : 'Keep related sentences together. Start a new line for a pause.'
       if (json && previous !== 'json') {
         const obj = request(),
           text = $('content').value.trim()
-        if (remote() || (hybrid() && previous !== 'brief')) obj.text = text || 'Your first line.'
+        if (remote() || ((hybrid() || obj.voice?.delivery === 'conversational') && previous !== 'brief')) obj.text = text || 'Your first line.'
         else if (previous === 'brief') obj.brief = text
         else
           obj.lines = (text || 'Your first line.')

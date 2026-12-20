@@ -4,6 +4,9 @@ const text = { type: 'string' }
 const enumeration = (values) => ({ type: 'string', enum: values })
 const object = (properties) => ({ type: 'object', properties })
 const input = { $ref: '#/components/schemas/Generation' }
+const productionInput = { $ref: '#/components/schemas/Production' }
+const productionJobRef = { $ref: '#/components/schemas/ProductionJob' }
+const mediaRef = { $ref: '#/components/schemas/Media' }
 const script = object({
   worker: {
     ...enumeration(c.worker),
@@ -115,6 +118,7 @@ const jsonContent = (schema) => ({ 'application/json': { schema } })
 const flag = { type: 'boolean' }
 const number = { type: 'number' }
 const timestamp = { type: 'integer', format: 'int64', description: 'Unix milliseconds' }
+const image = { schema: { type: 'string', format: 'binary' } }
 const paths = {}
 function operation(method, path, summary, code = 200, schema) {
   const parameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({
@@ -161,6 +165,42 @@ operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content =
   'text/plain': { schema: text },
 }
 operation('get', 'cloud', 'Read RunPod queue worker availability')
+operation('get', 'media', 'List uploaded production media')
+operation('get', 'media/{id}', 'Read uploaded media metadata')
+operation('get', 'media/{id}/content', 'Download uploaded media')
+operation('get', 'productions', 'List production timelines')
+operation('get', 'productions/{id}', 'Get production status and section progress')
+operation('get', 'productions/{id}/input', 'Get the original production timeline')
+operation('post', 'productions', 'Submit a timeline production', 202, productionInput)
+operation(
+  'post',
+  'productions/{id}/sections/{sectionId}/regenerate',
+  'Create a revision that reuses unchanged sections',
+  202,
+  object({
+    duration: number,
+    visual: { type: 'object' },
+    speech: { type: 'object' },
+    transitionIn: { type: 'object' },
+    overlays: { type: 'array', items: { type: 'object' } },
+  }),
+)
+for (const op of ['pause', 'resume', 'retry', 'promote', 'cancel'])
+  operation('post', 'productions/{id}/' + op, op + ' production')
+operation('post', 'media', 'Upload video, image or audio for productions', 201).requestBody = {
+  required: true,
+  content: {
+    'video/mp4': image,
+    'video/quicktime': image,
+    'video/webm': image,
+    'image/jpeg': image,
+    'image/png': image,
+    'image/webp': image,
+    'audio/mpeg': image,
+    'audio/wav': image,
+    'audio/mp4': image,
+  },
+}
 operation(
   'post',
   'cloud/start',
@@ -196,7 +236,6 @@ operation(
 for (const op of ['pause', 'resume', 'retry', 'promote', 'cancel'])
   operation('post', 'generations/{id}/' + op, op + ' job')
 for (const op of ['pause', 'resume']) operation('post', 'queue/' + op, op + ' queue')
-const image = { schema: { type: 'string', format: 'binary' } }
 operation('post', 'assets', 'Upload a room image', 201).requestBody = {
   required: true,
   content: { 'image/jpeg': image, 'image/png': image },
@@ -221,6 +260,13 @@ for (const [url, methods] of Object.entries(paths)) {
     else if (path.startsWith('queue/')) schema = object({ paused: flag })
     else if (path === 'batches') schema = object({ jobs })
     else if (path === 'assets') schema = object({ id: text })
+    else if (path === 'media' && method === 'get') schema = { type: 'array', items: mediaRef }
+    else if (path === 'media' || path === 'media/{id}') schema = mediaRef
+    else if (path === 'media/{id}/content') response.content = { '*/*': image }
+    else if (path === 'productions' && method === 'get') schema = { type: 'array', items: productionJobRef }
+    else if (path === 'productions/{id}/input') schema = productionInput
+    else if (path.startsWith('productions/')) schema = productionJobRef
+    else if (path === 'productions') schema = productionJobRef
     else if (path.endsWith('/input') || path.endsWith('/recording-copy')) schema = input
     else if (path === 'generations' || path.startsWith('generations/')) schema = jobRef
     else if (path === 'events') response.content = { 'text/event-stream': { schema: text } }
@@ -300,6 +346,108 @@ export const spec = {
         additionalProperties: false,
         oneOf: ['text', 'brief', 'lines', 'recordingFrom'].map((k) => ({ required: [k] })),
         example: { title: 'Welcome', text: 'Welcome to Fewzen.' },
+      },
+      Media: object({
+        id: text,
+        name: text,
+        kind: enumeration(['image', 'video', 'audio']),
+        mime: text,
+        size: number,
+        sha256: text,
+        width: number,
+        height: number,
+        duration: number,
+        url: text,
+      }),
+      ProductionJob: object({
+        id: text,
+        kind: enumeration(['production']),
+        title: text,
+        status: enumeration(['queued', 'running', 'completed', 'failed', 'cancelled']),
+        stage: text,
+        progress: number,
+        duration: number,
+        error: text,
+        segments: {
+          type: 'array',
+          items: object({
+            id: text,
+            type: enumeration(['avatar', 'title', 'media', 'screen', 'graphic', 'spacer']),
+            jobId: text,
+            status: text,
+            progress: number,
+            stage: text,
+            duration: number,
+            error: text,
+          }),
+        },
+        files: {
+          type: 'object',
+          additionalProperties: text,
+          description:
+            'Download paths for video, audio, captions, vtt, thumbnail, timeline, section clips and bundle.',
+        },
+      }),
+      Production: {
+        ...object({
+          title: { ...text, maxLength: 160 },
+          format: object({
+            width: { type: 'integer', enum: [1920] },
+            height: { type: 'integer', enum: [1080] },
+            fps: { type: 'integer', enum: [30] },
+          }),
+          timeline: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 120,
+            items: object({
+              id: text,
+              duration: {
+                type: 'number',
+                description: 'Required for non-avatar sections; speech sets avatar duration.',
+              },
+              visual: object({
+                type: enumeration(['avatar', 'title', 'media', 'screen', 'graphic', 'spacer']),
+              }),
+              speech: object({
+                text,
+                delivery: enumeration(c.delivery),
+                takes: { type: 'integer', enum: c.takes },
+              }),
+              transitionIn: object({
+                type: enumeration(['cut', 'fade', 'fadeblack', 'slideleft', 'wipeleft', 'circleopen']),
+                duration: { type: 'number', minimum: 0.1, maximum: 2 },
+              }),
+              overlays: { type: 'array', maxItems: 12, items: { type: 'object' } },
+            }),
+          },
+          audio: object({ music: { type: 'object' }, effects: { type: 'array', items: { type: 'object' } } }),
+          thumbnail: object({ sectionId: text, at: number }),
+          priority: enumeration(c.priority),
+          webhook: { type: 'string', format: 'uri' },
+        }),
+        required: ['timeline'],
+        example: {
+          title: 'Fewzen introduction',
+          timeline: [
+            { id: 'opening', duration: 2, visual: { type: 'title', headline: 'Meetings, remembered.' } },
+            {
+              id: 'host',
+              visual: { type: 'avatar', scene: 'podcast', angle: 'host' },
+              speech: { text: 'Welcome to Fewzen.' },
+            },
+            {
+              id: 'facts',
+              duration: 3,
+              visual: {
+                type: 'graphic',
+                template: 'bars',
+                title: 'Outcomes',
+                items: [{ label: 'Actions', value: 8 }],
+              },
+            },
+          ],
+        },
       },
     },
   },

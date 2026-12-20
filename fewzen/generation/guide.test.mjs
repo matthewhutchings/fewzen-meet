@@ -37,7 +37,7 @@ test('agent guide examples match queue routing and GPU management stays opt-in',
     })
   assert.equal((await post('queue/pause', {})).status, 200)
   const bodies = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]))
-  assert.equal(bodies.length, 6)
+  assert.equal(bodies.length, 7)
   const routes = []
   for (const body of bodies) {
     if (body.recordingFrom) {
@@ -49,6 +49,11 @@ test('agent guide examples match queue routing and GPU management stays opt-in',
       }))
       assert.equal(job.camera, 'cinematic')
       assert.equal(job.recordingFrom, body.recordingFrom)
+      continue
+    }
+    if (body.timeline) {
+      const response = await post('productions', body)
+      assert.equal(response.status, 202, await response.clone().text())
       continue
     }
     const res = await post(body.jobs ? 'batches' : 'generations', body)
