@@ -1,9 +1,11 @@
 import { checkVideo, disabledMessage } from './video-policy.mjs'
 import { catalogue } from './scenes.mjs'
-import { check, keys, resolveJob, cloudZoom, tuned, voiceMessage } from './options.mjs'
+import { check, keys, resolveVisual, resolveJob, cloudZoom, tuned, voiceMessage } from './options.mjs'
 
 // Existing Mac-specific presets and rigs stay on their original renderer.
 export function resolveSubmission(input, get) {
+  if (input?.mode === 'image' || (input?.mode === 'video' && Object.hasOwn(input, 'prompt')))
+    return resolveVisual(input)
   const job = normalize(input, get)
   checkVideo(job)
   return job

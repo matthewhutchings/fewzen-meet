@@ -1,16 +1,70 @@
 # Fewzen generation studio
 
-[AI agent guide](AI-GUIDE.md) · [Live guide on the Mac](http://127.0.0.1:8791/llms.txt) · [OpenAPI](http://127.0.0.1:8791/v1/openapi.json)
+[AI agent guide](AI-GUIDE.md) · [Workflow index](http://127.0.0.1:8791/v1/guide) · [Live manual](http://127.0.0.1:8791/llms.txt) · [OpenAPI](http://127.0.0.1:8791/v1/openapi.json)
 
 From the repository root, run `./Fewzen.command --generation` and open [Generation studio](http://127.0.0.1:8791/). Keep the process running. Stop with Ctrl+C. Start it again to resume interrupted work. Set `FEWZEN_GENERATION_PORT` to change the port.
 
 This service uses Node's built-in HTTP server and SQLite, tested on Node 25 on macOS. It needs Node 22.13+ with node:sqlite, zip, FFmpeg and ffprobe. Install Ming with `bash fewzen/lab/setup-matthew.sh` and use the existing [film environments](../lab/README.md) for video. Script-only jobs using supplied lines require no models. Briefs use local Ollama with qwen3:8b and the saved catalogue in `.fewzen-avatar/films/pilot/catalogue.json` or an inline `source` catalogue. Review generated claims before publishing.
+
+## Connect an AI assistant
+
+For an HTTP client, start with `GET /v1/guide`. The response lists workflow IDs and links. Follow a topic such as [references](http://127.0.0.1:8791/v1/guide/references) or [scene-video](http://127.0.0.1:8791/v1/guide/scene-video) for examples and quality checks. Resolve paths against the same Studio origin. Use `GET /v1/openapi.json` for the HTTP schema.
+
+AI assistants and existing MCP integrations can use their HTTP client to read these endpoints. Fetch the index first, then follow only the links needed for the task. All guide endpoints are read-only and share Studio’s existing network and gateway access controls. The guide contains no job history or uploaded files.
+
+```sh
+curl -fsS http://127.0.0.1:8791/v1/guide
+curl -fsS http://127.0.0.1:8791/v1/guide/audio
+```
 
 ## Dashboard
 
 Paste spoken text, give a brief or import a saved film script such as `.fewzen-avatar/matthew/homepage.json`. The JSON editor represents the complete request. Add `"mode": "audio"` to a saved script for a voice preview. A full render is the default. Use **Edit copy** to change a submitted request. The original job stays intact.
 
 Matthew is the only voice for audio and video. Omit `voice` or use `"matthew"`. Other voice names return HTTP 422. The default local preset uses Business, Detail and Restrained. MuseTalk is excluded. Select **Voice, appearance & delivery** to change options. Under **Input**, switch from spoken text to JSON to direct each line. A combined review page needs both camera cuts and narration. All engines render only the requested cameras. Detail and Live share one face pass across views. Choosing a single camera saves the second composition and encode. Script, audio and video outputs include a ZIP. Unzip before opening review.html offline.
+
+## Local photos of Matthew
+
+Run `bash fewzen/generation/setup-images.sh` from the repository root on an Apple Silicon Mac with uv installed. The setup downloads the [FLUX.2 Klein 4B Q8 weights](https://huggingface.co/mflux-community/flux2-klein-4b-mflux-q8) and MFlux into the ignored `.fewzen-avatar/images` folder. Keep the two private references `Centered neutral studio portrait-4.png` and `Realistic three-quarter studio headshot-5.png` in `morematthew/`. The offline worker uses these photos by default. There is no RunPod or hosted image fallback.
+
+Open [Still image](http://127.0.0.1:8791/?mode=image) or submit a prompt to the queue.
+
+```sh
+curl http://127.0.0.1:8791/v1/generations -H 'Content-Type: application/json' \
+  -d '{"mode":"image","prompt":"A candid photograph of Matthew in a navy jumper at a café window.","aspectRatio":"4:5"}'
+```
+
+Poll `GET /v1/generations/{id}` for completion. Download the PNG at `files.image` or the preview at `files.thumbnail`. Add the same `seed` from `image.seed` to repeat a request. The supported formats are portrait 4:5, square 1:1, landscape 16:9 and vertical 9:16. Generated photos can vary in likeness. The job history and outputs use Studio’s existing access controls.
+
+## Silent video from a scene description
+
+Run `bash fewzen/generation/setup-scene-video.sh` from the repository root on an Apple Silicon Mac with uv, FFmpeg and FFprobe installed. Setup installs an isolated MLX environment and verifies the Metal CLI, FastWan 2.2 5B Q8, text encoder and VAE. The weights take about 11 GB. MLX processes the opening photo and decodes the video in small groups of frames. Use the image setup above as well for Matthew. The renderer follows the [FastWan three-step configuration](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/models/wan.md) and runs locally.
+
+Open [Scene video](http://127.0.0.1:8791/?mode=scene-video) or use the queue API.
+
+```sh
+curl http://127.0.0.1:8791/v1/generations -H 'Content-Type: application/json' \
+  -d '{"mode":"video","worker":"local","subject":"scene","prompt":"A red sailboat glides across a lake. The camera tracks the boat.","aspectRatio":"16:9","seconds":3}'
+```
+
+Use `subject: "matthew"` for a scene featuring Matthew. The same prompt drives an initial portrait and the motion pass. The default `"scene"` goes directly to FastWan. Keep the description to one short action. Use `text` for a spoken presenter video and `prompt` for a silent clip.
+
+Poll `GET /v1/generations/{id}`. The finished job links to `files.video`, `files.thumbnail` and `files.bundle`, plus `files.still` for Matthew. The MP4 is 16 fps, 2–5 seconds, landscape (768 × 432), vertical (432 × 768) or square (576 × 576). The job records its seed in `sceneVideo.seed`. Review the face, hands and motion before use.
+
+## Reuse an image or upload a photo
+
+In **Still image** or **Scene video**, choose a **Reference image** or click **Upload photo**. **Animate image** on a finished image selects it and opens the video form. Selecting a file saves it immediately to Studio’s media library on this Mac. Anyone with Studio access can view uploaded images. The reference picker accepts a single JPEG, PNG or WebP up to 50 megapixels. Use a photo with the same aspect ratio as the video to avoid centre cropping.
+
+For the API, set `referenceImage` to a completed Studio job ID with `files.image` or `files.still`. To supply your own picture, send its raw bytes to `POST /v1/media` and use the returned media ID instead. The separate `reference` field labels a job.
+
+```sh
+curl http://127.0.0.1:8791/v1/media -H 'Content-Type: image/jpeg' --data-binary @photo.jpg
+# Replace MEDIA_ID with the returned id, or use an existing gen_… image ID.
+curl http://127.0.0.1:8791/v1/generations -H 'Content-Type: application/json' \
+  -d '{"mode":"video","referenceImage":"MEDIA_ID","prompt":"He looks up and smiles. The camera stays still.","seconds":3}'
+```
+
+For stills, the selected photo replaces the saved Matthew portraits. For video it sets the opening composition directly, skipping the still generator. Omit `subject` with a custom reference. The model may change details during motion. To place Matthew somewhere new, generate a still in the new setting first and animate the one you like.
 
 ## Choosing a worker
 

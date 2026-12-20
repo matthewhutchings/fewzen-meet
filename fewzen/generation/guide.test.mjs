@@ -1,10 +1,59 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { start } from './server.mjs'
 import { resolveSubmission } from './routing.mjs'
+
+test('guide discovery is read-only and the workflow examples are accepted by Studio', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'fewzen-guide-'))
+  const service = await start(home, 0)
+  t.after(async () => {
+    service.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const read = async path => {
+    const res = await fetch(service.url + path)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const index = await read('/v1/guide')
+  const { paths } = await read(index.links.openapi)
+  assert.deepEqual(paths['/v1/guide/{topic}'].get.parameters[0].schema.enum, index.topics.map(t => t.id))
+  assert.equal(index.readOnly, true)
+  const pages = await Promise.all(index.topics.map(t => read(t.path)))
+  assert.deepEqual(pages.map(p => p.topic), index.topics.map(t => t.id))
+  for (const id of ['__proto__', 'constructor', 'bad', 'image/extra'])
+    assert.equal((await fetch(service.url + '/v1/guide/' + id)).status, 404)
+  assert.deepEqual((await read('/v1/queue')).jobs, [])
+  const post = (path, body) => fetch(service.url + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  assert.equal((await post('/v1/queue/pause', {})).status, 200)
+  const id = 'media_' + 'a'.repeat(24)
+  const file = id + '.png'
+  await writeFile(join(home, 'assets', file), 'fixture')
+  await writeFile(join(home, 'assets', id + '.json'), JSON.stringify({ file, kind: 'image', width: 800, height: 600 }))
+  for (const page of pages) {
+    for (const { endpoint, body, poll } of page.examples ?? []) {
+      if (body.recordingFrom) {
+        const job = resolveSubmission(body, (id) => ({
+          id, status: 'completed', result: { files: { audio: 'narration.wav', timing: 'timing.json' } },
+          job: { speech: { generator: 'ming-tuned' }, script: { voice: 'matthew', language: 'en', title: 'Fixture' } },
+        }))
+        assert.equal(job.recordingFrom, body.recordingFrom)
+        continue
+      }
+      const res = await post(endpoint, body.referenceImage ? { ...body, referenceImage: id } : body)
+      const job = await res.json()
+      assert.equal(res.status, 202, page.topic + ' ' + JSON.stringify(job))
+      assert.equal((await read(poll.replace('{id}', job.id))).status, 'queued')
+      if (body.worker === 'local') assert.equal(job.worker, 'local')
+    }
+  }
+  assert.equal((await read('/v1/queue')).running, false)
+})
 
 test('agent guide examples match queue routing and GPU management stays opt-in', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'fewzen-guide-'))

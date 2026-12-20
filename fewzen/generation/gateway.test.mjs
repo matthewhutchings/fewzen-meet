@@ -34,6 +34,8 @@ test('tunnel requires credentials, restricts local controls and forwards media s
   const api = { Authorization: 'Bearer ' + cfg.token }
   const basic = { Authorization: 'Basic ' + Buffer.from(cfg.username + ':' + cfg.password).toString('base64') }
   assert.equal((await send('/')).statusCode, 401)
+  assert.equal((await send('/v1/guide/references')).statusCode, 401)
+  assert.equal((await send('/v1/guide', 'POST', api)).statusCode, 403)
   assert.equal((await send('/v1/health', 'GET', { Authorization: 'Bearer bad' })).statusCode, 401)
   assert.equal((await send('/', 'GET', { ...basic, 'X-Forwarded-Proto': 'http' })).statusCode, 403)
   assert.equal((await send('/', 'GET', { ...basic, Host: 'other.example' })).statusCode, 403)
@@ -49,6 +51,8 @@ test('tunnel requires credentials, restricts local controls and forwards media s
   assert.match(file.headers['cache-control'], /no-store/)
   assert.equal(seen.length, 2)
   assert.equal(seen[1].headers.range, 'bytes=0-2')
+  await send('/v1/guide/references', 'GET', api)
+  assert.equal(seen[2].path, '/v1/guide/references')
   for (const { headers } of seen) {
     assert.equal(headers.host, '127.0.0.1:' + origin.address().port)
     for (const key of ['authorization', 'origin', 'cookie', 'x-forwarded-proto'])

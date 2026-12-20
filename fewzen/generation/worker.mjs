@@ -1,4 +1,5 @@
 import { shots } from './scenes.mjs'
+import { renderScene } from './scene-video.mjs'
 import { remote } from './remote.mjs'
 import { createInterface } from 'node:readline'
 import { captionCues } from './captions.mjs'
@@ -44,13 +45,19 @@ async function stage(name, task) {
     reused: reuse ? name + ' ' + reuse : undefined,
   })
 }
-async function run(bin, args) {
-  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+async function run(bin, args, onLine) {
+  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', onLine ? 'pipe' : 'inherit'] })
+  if (onLine) createInterface({ input: child.stderr }).on('line', (line) => {
+    console.error(line)
+    onLine(line)
+  })
   let editStart,
     view = 0
   const views = args.includes('both') ? 2 : 1
   createInterface({ input: child.stdout }).on('line', (line) => {
     console.log(line)
+    if (onLine) return onLine(line)
+    if (line === 'Rendering portrait') update(line, 30)
     const m = line.match(/(Face|line) (\d+)\/(\d+)(?: · ([\d.]+)s)?/)
     if (m?.[1] === 'Face' && +m[4] > 0) {
       const fps = m[2] / m[4]
@@ -383,6 +390,26 @@ async function produce(job) {
   await save('result.json', JSON.stringify({ files, duration }))
 }
 
+async function produceVisual(job) {
+  if (job.worker !== 'local') throw Error('Image and scene requests run on this Mac only')
+  const portrait = async () => {
+    update('Loading local image model', 4)
+    await run(join(local, 'images/venv/bin/python'), ['-u', 'fewzen/generation/portrait_image.py', dir])
+  }
+  let files
+  if (job.sceneVideo) {
+    files = await renderScene(job, { path, run, update, stage, portrait })
+  } else {
+    await stage('image', portrait)
+    files = { image: 'portrait.png', thumbnail: 'preview.jpg' }
+  }
+  update('Packing files', 96)
+  await rm(path('download.zip'), { force: true })
+  await run('/usr/bin/zip', ['-j', '-q', '-0', path('download.zip'), ...Object.values(files).map(path)])
+  files.bundle = 'download.zip'
+  await save('result.json', JSON.stringify({ files, duration: job.sceneVideo?.seconds }))
+}
+
 async function produceProduction(job) {
   update('Composing timeline', 1)
   const child = spawn(join(local, 'lab/venv/bin/python'), ['-u', 'fewzen/generation/timeline.py', dir], {
@@ -403,6 +430,7 @@ async function produceProduction(job) {
 try {
   const job = await read('job.json')
   if (job.kind === 'production') await produceProduction(job)
+  else if (job.mode === 'image' || job.sceneVideo) await produceVisual(job)
   else await produce(job)
 } catch (e) {
   console.error(e)

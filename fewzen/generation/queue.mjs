@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
 import { fork } from 'node:child_process'
 import { join } from 'node:path'
-import { rmSync, mkdirSync, readFileSync, writeFileSync, openSync, closeSync, existsSync } from 'node:fs'
+import { rmSync, mkdirSync, readdirSync, readFileSync, writeFileSync, openSync, closeSync, existsSync } from 'node:fs'
 import { resolveSubmission } from './routing.mjs'
 import { check, keys, tuned, voiceMessage } from './options.mjs'
 import { compileProduction, mediaAsset } from './production.mjs'
@@ -45,7 +45,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
   function permitted(j) {
     if (j.job.kind === 'production')
       return productionChildren(j).every(([, child]) => tuned(child?.job))
-    return j.job.mode === 'script' || tuned(j.job)
+    return j.job.mode === 'script' || j.job.mode === 'image' || !!j.job.sceneVideo || tuned(j.job)
   }
   function currentRequest(id) {
     const j = get(id)
@@ -71,13 +71,14 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
   function view(j, list = waiting()) {
     const { id, status, stage, progress, created, started, finished, error, attempts } = j
     const { script, mode, priority, preset, reference, at } = j.job
+    const silent = mode === 'image' || !!j.job.sceneVideo
     const files = Object.fromEntries(
       Object.entries(j.result?.files ?? {}).map(([k, v]) => [k, '/v1/files/' + id + '/' + v]),
     )
     return {
       id,
       worker: j.job.worker ?? 'local',
-      voiceWorker: j.job.voiceWorker ?? j.job.worker ?? 'local',
+      voiceWorker: silent ? undefined : j.job.voiceWorker ?? j.job.worker ?? 'local',
       recordingFrom: j.job.recordingFrom,
       phase:
         j.job.voiceWorker === 'local' && ['running', 'queued', 'paused'].includes(j.status)
@@ -92,7 +93,9 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
       profile: j.job.profile,
       zoom: j.job.zoom,
       engine: script.engine,
-      speech: j.job.speech ?? (j.job.kind === 'production' ? undefined : { generator: 'legacy' }),
+      image: j.job.image,
+      sceneVideo: j.job.sceneVideo,
+      speech: j.job.speech ?? (j.job.kind === 'production' || silent ? undefined : { generator: 'legacy' }),
       quality: j.job.quality,
       camera: j.job.camera,
       scene: j.job.scene,
@@ -200,6 +203,22 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     }
     const batch = items.map((input, i) => {
       const job = resolveSubmission(input, get)
+      const source = (job.sceneVideo || job.image)?.referenceImage
+      if (source) {
+        if (source.startsWith('gen_')) {
+          const prior = jobs.get(source)
+          check(prior?.status === 'completed' &&
+            (prior.result.files.image === 'portrait.png' || prior.result.files.still === 'portrait.png'),
+            'Choose a completed Studio image or a video with a saved opening still')
+          job.referenceFile = join('jobs', source, 'portrait.png')
+        } else {
+          const asset = mediaAsset(root, source)
+          check(asset?.kind === 'image' && ['jpg', 'png', 'webp'].some(ext => asset.file === source + '.' + ext)
+            && asset.width * asset.height <= 50000000, 'Upload a JPEG, PNG or WebP image up to 50 megapixels')
+          job.referenceFile = join('assets', asset.file)
+        }
+        check(existsSync(join(root, job.referenceFile)), 'Reference image is unavailable')
+      }
       if (
         !job.worker &&
         !parent?.job.worker &&
@@ -404,7 +423,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
   // Only exact repeats from this process can reuse the whole render.
   // Drafts, titles and changes to any visual or audio option invalidate this key.
   function cacheKey(job) {
-    if (job.kind === 'production' || job.brief || job.mode === 'script') return null
+    if (job.kind === 'production' || job.brief || job.sceneVideo || ['script', 'image'].includes(job.mode)) return null
     const { at, priority, reference, review, captions, audio, reuseAudio, reuseVideo, ...recipe } = job
     return createHash('sha256').update(JSON.stringify(recipe)).digest('hex')
   }
@@ -425,7 +444,7 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
     const j = candidates.find((job) =>
       remote(job)
         ? !cloudRunning() && (cloud?.ready(job.job) || completed.has(cacheKey(job.job)))
-        : localReady,
+        : localReady && (!first || (job.job.mode !== 'image' && !job.job.sceneVideo)),
     )
     if (!j) return
     const folder = dir(j.id)
@@ -523,6 +542,16 @@ export function queue(root, { startWorker = fork, load = monitor(), cloud = null
           const { portrait, engine } = j.job.script
           try {
             rmSync(join(folder, '.' + portrait + '-' + engine + '.' + ext), { force: true })
+          } catch (e) {
+            console.error(e.message)
+          }
+        }
+        // Cancellation stops the process group before the renderer can remove its temporary frames and photos.
+        if (recipe.sceneVideo || recipe.mode === 'image') {
+          try {
+            for (const name of readdirSync(folder))
+              if (/^\.(?:portrait|motion)-/.test(name))
+                rmSync(join(folder, name), { recursive: true, force: true })
           } catch (e) {
             console.error(e.message)
           }

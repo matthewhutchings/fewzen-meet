@@ -209,6 +209,14 @@
       border-radius: 8px;
       display: block;
     }
+    img.portrait-preview {
+      aspect-ratio: auto;
+      max-height: 152px;
+      object-fit: contain;
+    }
+    #referenceFields .row {
+      margin: 10px 0 6px;
+    }
     .badge {
       font-size: 12px;
       background: #283b34;
@@ -309,6 +317,7 @@
       <div class="brand">fewzen<span>.</span></div>
       <nav>
         <a href="/llms.txt" target="_blank">AI guide ↗</a>
+        <a href="/v1/guide" target="_blank">Guide API ↗</a>
         <a href="/v1/openapi.json" target="_blank">OpenAPI ↗</a
         ><a href="/v1/capabilities" target="_blank">API options ↗</a><span id="status">Connecting</span>
       </nav>
@@ -346,11 +355,53 @@
               </select></label
             ><label
               >Generate<select id="mode">
-                <option value="video">Full video</option>
+                <option value="video">Presenter video</option>
+                <option value="scene-video">Scene video · silent</option>
                 <option value="audio">Audio only</option>
+                <option value="image">Still image</option>
                 <option value="script">Script only</option>
               </select></label
             >
+          </div>
+          <div id="referenceFields" hidden>
+            <label>Reference image<select id="referenceImage">
+              <option value="">Default</option>
+            </select></label>
+            <div class="row">
+              <img id="referencePreview" class="portrait-preview" alt="Selected reference" hidden />
+              <button type="button" id="choosePhoto">Upload photo</button>
+              <input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp" />
+            </div>
+            <small id="referenceHint"></small>
+            <small>JPEG, PNG or WebP. Uploads stay in this Mac’s media library and are visible to Studio users.</small>
+          </div>
+          <div id="sceneVideoFields" hidden>
+            <label>Subject<select id="videoSubject">
+              <option value="scene">Any scene</option>
+              <option value="matthew">Matthew · use my portraits</option>
+            </select></label>
+            <div class="pair">
+              <label>Video shape<select id="videoShape">
+                <option value="16:9">Landscape · 16:9</option>
+                <option value="9:16">Vertical · 9:16</option>
+                <option value="1:1">Square · 1:1</option>
+              </select></label>
+              <label>Length<select id="videoLength">
+                <option value="2">2 seconds</option>
+                <option selected value="3">3 seconds</option>
+                <option value="4">4 seconds</option>
+                <option value="5">5 seconds</option>
+              </select></label>
+            </div>
+            <small>FastWan renders a silent MP4 on this Mac.</small>
+          </div>
+          <div id="imageFields" hidden>
+            <label>Image shape<select id="aspectRatio">
+              <option value="4:5">Portrait · 896 × 1120</option>
+              <option value="1:1">Square · 1024 × 1024</option>
+              <option value="16:9">Landscape · 1280 × 720</option>
+              <option value="9:16">Vertical · 720 × 1280</option>
+            </select></label>
           </div>
           <label id="presetRow">Preset<select id="preset"></select></label>
           <div id="hybridFields" hidden>
@@ -537,7 +588,8 @@
           ? {}
           : {
               method: 'POST',
-              headers: { 'Content-Type': file ? data.type : 'application/json' },
+              headers: file ? { 'Content-Type': data.type, 'X-File-Name': encodeURIComponent(data.name) }
+                : { 'Content-Type': 'application/json' },
               body: file ? data : JSON.stringify(data),
             }
       const r = await fetch(path, req)
@@ -581,6 +633,9 @@
       profile()
     }
     const hybrid = () => $('worker').value === 'hybrid'
+    const portraitImage = () => $('mode').value === 'image'
+    const sceneVideo = () => $('mode').value === 'scene-video'
+    const visual = () => portraitImage() || sceneVideo()
     let catalogue = []
     function selectScene() {
       const scene = $('scene').value,
@@ -629,7 +684,60 @@
       if ($('angle').value === 'multi') obj.camera.mode = 'multi'
       else obj.angle = $('angle').value
     }
+    const photos = new Map()
+    function rememberPhoto(id, label, url) {
+      if (photos.has(id)) return
+      photos.set(id, url)
+      $('referenceImage').add(new Option(label, id))
+    }
+    function selectPhoto() {
+      const id = $('referenceImage').value
+      $('referenceImage').options[0].text = sceneVideo() ? 'Create a new opening frame' : 'Matthew · two saved portraits'
+      $('videoSubject').closest('label').hidden = !!id
+      $('referencePreview').hidden = !id
+      if (id) $('referencePreview').src = photos.get(id)
+      else $('referencePreview').removeAttribute('src')
+      $('referenceHint').textContent = id
+        ? sceneVideo() ? 'Uses this photo as the opening frame. The centre is cropped to fit the video shape.'
+          : 'This photo replaces the default portraits. Describe the changes you want.'
+        : sceneVideo() ? 'Choose a Studio image or upload a photo to animate it on this Mac.'
+          : 'Upload a photo or choose a Studio image to replace the saved portraits.'
+      $('title').placeholder = portraitImage() ? (id ? 'Reference image edit' : 'Matthew portrait') :
+        sceneVideo() ? 'Scene video' : 'Untitled film'
+    }
+    $('referenceImage').onchange = () => { selectPhoto(); change() }
+    $('choosePhoto').onclick = () => $('photo').click()
+    $('photo').onchange = async () => {
+      const file = $('photo').files[0]
+      if (!file) return
+      $('submit').disabled = $('choosePhoto').disabled = true
+      $('message').textContent = ''
+      try {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+          throw Error('Choose a JPEG, PNG or WebP photo.')
+        const photo = await api('/v1/media', file)
+        rememberPhoto(photo.id, photo.name, photo.url)
+        $('referenceImage').value = photo.id
+        selectPhoto()
+        change()
+      } catch (e) {
+        fail(e)
+      } finally {
+        $('photo').value = ''
+        $('submit').disabled = $('choosePhoto').disabled = false
+      }
+    }
     function workerOptions() {
+      const image = portraitImage()
+      $('referenceFields').hidden = !visual()
+      selectPhoto()
+      $('imageFields').hidden = !image
+      $('sceneVideoFields').hidden = !sceneVideo()
+      $('worker').closest('label').hidden = visual()
+      $('mode').closest('label').style.gridColumn = visual() ? '1 / -1' : ''
+      $('source').options[0].text = image ? 'Image prompt' : sceneVideo() ? 'Scene description' : 'Spoken text'
+      $('source').options[1].disabled = visual()
+      if (visual() && $('source').value === 'brief') $('source').value = 'text'
       const scene = hybrid() && $('scene').value
       for (const id of ['neuralBackground', 'neuralTracking']) $(id).closest('label').hidden = !!scene
       const video = $('mode').value === 'video'
@@ -644,7 +752,7 @@
         ? !!scene || !video || $('neuralBackground').value === 'transparent'
         : $('engine').value === '3d'
       $('room').closest('label').hidden = $('room').disabled
-      $('presetRow').hidden = hybrid()
+      $('presetRow').hidden = visual() || hybrid()
       $('framingRow').hidden = !video
       $('cloudNote').textContent = scene
         ? 'RunPod animates the face and shoulders from a cropped photo. The full set stays in place. Auto changes angle on clips of 5 seconds or longer. Copy to RunPod applies this scene to saved audio.'
@@ -653,6 +761,22 @@
     }
     for (const id of ['worker', 'mode', 'neuralBackground']) $(id).onchange = workerOptions
     function request() {
+      if (visual()) {
+        const obj = { worker: 'local', priority: $('priority').value }
+        if ($('referenceImage').value) obj.referenceImage = $('referenceImage').value
+        if (sceneVideo()) {
+          obj.mode = 'video'
+          obj.aspectRatio = $('videoShape').value
+          if (!obj.referenceImage) obj.subject = $('videoSubject').value
+          obj.seconds = +$('videoLength').value
+        } else {
+          obj.mode = 'image'
+          obj.aspectRatio = $('aspectRatio').value
+        }
+        if ($('title').value.trim()) obj.title = $('title').value.trim()
+        if ($('when').value) obj.scheduledAt = new Date($('when').value).toISOString()
+        return obj
+      }
       const obj = {
         worker: 'local',
         preset: $('preset').value,
@@ -717,11 +841,11 @@
       if (!json && previous === 'json') {
         try {
           const obj = JSON.parse($('content').value)
-          $('content').value = obj[mode] ?? obj.lines?.map((r) => r.line).join('\n') ?? ''
+          $('content').value = (visual() ? obj.prompt : obj[mode]) ?? obj.lines?.map((r) => r.line).join('\n') ?? ''
         } catch {}
       }
       $('simple').hidden = $('schedule').hidden = json
-      $('settings').hidden = json
+      $('settings').hidden = json || visual()
       $('content').classList.toggle('json', json)
       $('hint').textContent = json
         ? 'Edit the entire request, including individual line cues.'
@@ -732,16 +856,49 @@
               : 'Up to 30 lines, 210 characters each.'
       $('content').placeholder =
         mode === 'brief' ? 'Describe your audience and idea.' : 'Keep related sentences together. Start a new line for a pause.'
+      if (portraitImage() && !json) {
+        $('hint').textContent = 'Describe the setting, clothes, lighting and expression. Up to 1,200 characters.'
+        $('content').placeholder = $('referenceImage').value
+          ? 'Change the jumper to forest green. Keep the same expression and setting.'
+          : 'A relaxed portrait by a café window, wearing a navy jumper in soft morning light.'
+      }
+      if (sceneVideo() && !json) {
+        $('hint').textContent = 'Describe one shot, one action and how the camera moves. Up to 1,200 characters.'
+        $('content').placeholder = $('referenceImage').value
+          ? 'Describe what moves and what the camera does.'
+          : $('videoSubject').value === 'matthew'
+          ? 'Matthew turns from a café window and smiles at the camera. Soft morning light.'
+          : 'A red sailboat glides across a calm lake at sunset. The camera slowly follows.'
+      }
+      $('content').setAttribute('aria-label', visual() && !json ? $('source').options[0].text : 'Script input')
       if (json && previous !== 'json') {
         const obj = request(),
           text = $('content').value.trim()
-        if (previous === 'brief') obj.brief = text
+        if (visual()) obj.prompt = text
+        else if (previous === 'brief') obj.brief = text
         else obj.text = text || 'Your first line.'
         $('content').value = JSON.stringify(obj, null, 2)
       }
       previous = mode
     }
     function load(obj) {
+      $('referenceImage').value = obj.referenceImage || ''
+      if (obj.mode === 'image') {
+        $('mode').value = 'image'
+        $('aspectRatio').value = obj.aspectRatio || '4:5'
+        $('title').value = obj.title || ''
+        workerOptions()
+      } else if (obj.mode === 'video' && 'prompt' in obj) {
+        $('mode').value = 'scene-video'
+        $('videoShape').value = obj.aspectRatio || '16:9'
+        $('videoSubject').value = obj.subject || 'scene'
+        $('videoLength').value = obj.seconds || 3
+        $('title').value = obj.title || ''
+        workerOptions()
+      } else if (visual()) {
+        $('mode').value = obj.mode || 'video'
+        workerOptions()
+      }
       $('source').value = 'json'
       change()
       $('content').value = JSON.stringify(obj, null, 2)
@@ -764,8 +921,8 @@
       try {
         const mode = $('source').value
         const obj =
-          mode === 'json' ? JSON.parse($('content').value) : { ...request(), [mode]: $('content').value }
-        if (mode !== 'json' && !$('room').disabled && $('room').files.length)
+          mode === 'json' ? JSON.parse($('content').value) : { ...request(), [visual() ? 'prompt' : mode]: $('content').value }
+        if (mode !== 'json' && !visual() && !$('room').disabled && $('room').files.length)
           obj.room = (await api('/v1/assets', $('room').files[0])).id
         await api('/v1/generations', obj)
         $('content').value = ''
@@ -789,8 +946,9 @@
         info = el('div', null, 'info'),
         actions = el('div', null, 'actions')
       if (j.files.thumbnail) {
-        const a = link(j.files.review || j.files.video || j.files.presenter)
+        const a = link(j.files.image || j.files.review || j.files.video || j.files.presenter)
         const img = el('img')
+        if (j.files.image || j.sceneVideo) img.className = 'portrait-preview'
         img.alt = 'Preview'
         img.src = j.files.thumbnail
         a.append(img)
@@ -829,6 +987,8 @@
         ),
       )
       const details = [
+        j.sceneVideo ? [j.sceneVideo.subject, j.sceneVideo.aspectRatio, 'silent', 'seed ' + j.sceneVideo.seed].join(' · ') : '',
+        j.image ? 'FLUX.2 Klein · ' + j.image.width + ' × ' + j.image.height + ' · seed ' + j.image.seed : '',
         j.speech?.generator === 'ming-tuned'
           ? 'Ming 3.0 Tuned' + (j.speech.takes > 1 ? ' · best of ' + j.speech.takes : '')
           : j.speech?.generator ? 'Archived · ' + j.speech.generator : '',
@@ -910,11 +1070,24 @@
         actions.append(b)
       }
       if (j.status === 'completed') {
-        const key = ['review', 'video', 'presenter', 'audio', 'script'].find((k) => j.files[k])
+        const key = ['image', 'review', 'video', 'presenter', 'audio', 'script'].find((k) => j.files[k])
         actions.append(
           link(j.files[key], key === 'review' ? 'Review ↗' : 'Open ' + key + ' ↗', 'button primary'),
           link(j.files.bundle, 'Download ZIP', 'button'),
         )
+        if (j.files.image || j.files.still) {
+          const animate = el('button', 'Animate image')
+          animate.onclick = () => {
+            $('source').value = 'text'
+            $('mode').value = 'scene-video'
+            $('referenceImage').value = j.id
+            const ratio = (j.image || j.sceneVideo).aspectRatio
+            $('videoShape').value = ratio === '4:5' ? '1:1' : ratio
+            workerOptions()
+            $('content').focus()
+          }
+          actions.append(animate)
+        }
       }
       if (j.status === 'queued') {
         button('Move first', 'promote')
@@ -1004,6 +1177,9 @@
       ].join(' · ')
       const rank = (j) =>
         j.status === 'running' ? 0 : j.position || (['queued', 'paused'].includes(j.status) ? 1e8 : 1e9)
+      for (const j of data.jobs)
+        if (j.status === 'completed' && (j.files.image || j.files.still))
+          rememberPhoto(j.id, j.title + ' · ' + new Date(j.created).toLocaleString('en-GB'), j.files.thumbnail)
       $('jobs').replaceChildren(...data.jobs.sort((a, b) => rank(a) - rank(b)).map(card))
       if (!data.jobs.length) $('jobs').append(el('div', 'Your first generation will appear here.', 'empty'))
     }
@@ -1040,6 +1216,12 @@
       workerOptions()
       // Review links preselect only the registered scene and camera. Never submit.
       const params = new URLSearchParams(location.search)
+      $('videoSubject').onchange = change
+      if (['image', 'scene-video'].includes(params.get('mode'))) {
+        $('mode').value = params.get('mode')
+        if (sceneVideo() && params.get('subject') === 'matthew') $('videoSubject').value = 'matthew'
+        workerOptions()
+      }
       const shot = catalogue.find((s) => s.available && s.key === params.get('shot'))
       if (shot) {
         $('scene').value = shot.scene
@@ -1052,6 +1234,11 @@
         showShot()
       }
       await refresh()
+      api('/v1/media').then(items => {
+        for (const photo of items)
+          if (['image/jpeg', 'image/png', 'image/webp'].includes(photo.mime))
+            rememberPhoto(photo.id, photo.name, photo.url)
+      }).catch(fail)
       setInterval(
         () =>
           refresh().catch(() => {

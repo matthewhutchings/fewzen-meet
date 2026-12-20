@@ -1,0 +1,122 @@
+// Discovery responses never include job history, user media or credentials.
+import { readFile } from 'node:fs/promises'
+import { apiCapabilities as caps } from './video-policy.mjs'
+import { productionCapabilities } from './production.mjs'
+
+export const markdown = () => readFile(new URL('./AI-GUIDE.md', import.meta.url), 'utf8')
+export const guideVersion = '1.0.0'
+const links = {
+  index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/openapi.json',
+  capabilities: '/v1/capabilities', health: '/v1/health', queue: '/v1/queue', cloud: '/v1/cloud',
+}
+const rules = [
+  'Read only until the user requests a job. Examples are templates. Never execute them during discovery.',
+  'Use prompt for stills or silent scenes and text or lines for speech. Plain presenter video defaults to RunPod. Set worker to local for Mac-only jobs.',
+  'Only Ming Tuned narrates. Images, custom photo references and silent clips run on the Mac.',
+  'A cloud job can use an active paid GPU and transfer audio and avatar assets. Confirm permission and budget before cloud use. Never start a GPU just to read the guide.',
+  'Use a fresh Idempotency-Key for a new submission. Retry a timeout with the same key and unchanged body. Verify completed files before reporting success.',
+]
+const generation = '/v1/generations'
+const example = (body, files, endpoint = generation) => ({
+  method: 'POST', endpoint, body, poll: endpoint + '/{id}', files,
+})
+const audio = {
+  mode: 'audio', worker: 'local', voice: { generator: 'ming-tuned', delivery: 'conversational' },
+  text: 'You know what surprised me? We actually finished early.',
+}
+const scene = {
+  mode: 'video', worker: 'local', seconds: 3, aspectRatio: '16:9',
+  prompt: 'A red sailboat glides across a mountain lake at sunset. The camera follows slowly.',
+}
+const topics = {
+  script: {
+    title: 'Prepare a script without rendering',
+    tips: ['Keep one idea per spoken beat. Read it aloud and shorten awkward sentences.',
+      'Use text for approved wording. Use brief only for drafting with local Ollama and the configured catalogue. Review factual claims.'],
+    examples: [example({ worker: 'local', mode: 'script', text: audio.text }, ['script', 'transcript'])],
+  },
+  audio: {
+    title: 'Generate conversational Matthew narration',
+    tips: ['Use contractions, questions and pauses where a person would naturally hesitate. Keep stage directions out of spoken text.',
+      'Preview names and pacing in a short audio job before a full film. For an approved take, see recording.'],
+    options: { voice: caps.voice, generator: caps.generator, language: caps.language, delivery: caps.delivery,
+      takes: caps.takes, pace: caps.pace, pauseMs: caps.pause, charactersPerLine: caps.maxCharacters },
+    examples: [example(audio, ['audio', 'aac', 'timing'])],
+  },
+  image: {
+    title: 'Generate or edit a still photograph',
+    tips: ['By default Studio uses the two saved Matthew portraits. Specify framing, light, clothing, expression and setting.',
+      'For a different reference see references. To keep the same composition, save image.seed and reuse the same settings.',
+      'Approve the face and framing before animating the image.'],
+    options: caps.image,
+    examples: [example({ worker: 'local', mode: 'image', aspectRatio: '16:9',
+      prompt: 'Matthew in a navy jumper by a café window, soft morning light, relaxed smile, medium close-up.' }, ['image', 'thumbnail'])],
+  },
+  'scene-video': {
+    title: 'Create a short silent MP4 from a written scene or portrait',
+    tips: ['Describe one continuous shot, one action and the camera movement. Use subtle motion to reduce facial drift.',
+      'Choose subject matthew for a fresh opening portrait. To animate a specific image, see references.',
+      'Inspect the opening, middle and final frames for face, hands, lighting and motion. Use presenter for lip sync.'],
+    options: caps.sceneVideo,
+    examples: [example(scene, ['video']), example({ ...scene, subject: 'matthew',
+      prompt: 'Matthew sits by a café window and looks up with a slight smile. Static camera, soft daylight.' }, ['video', 'still'])],
+  },
+  references: {
+    title: 'Reuse a Studio image or upload a photo',
+    tips: ['Replace the placeholder with a completed gen_ ID that has files.image or files.still, or a media_ ID from the upload response.',
+      'Use referenceImage for one photo. Omit subject. The separate reference field labels the job.',
+      'A still uses the selected image instead of the default portraits. A video uses it as the opening frame. Match aspect ratios to avoid centre cropping.',
+      'Upload only an authorised photo. It stays in the Mac media library and is accessible to Studio users.'],
+    upload: { method: 'POST', endpoint: '/v1/media', body: 'Raw file bytes', contentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      maxMegapixels: 50, maxMiB: 256, responseField: 'id' },
+    examples: [
+      example({ ...scene, referenceImage: 'REPLACE_WITH_IMAGE_ID', prompt: 'He glances up with a small smile. The camera stays still.' }, ['video']),
+      example({ mode: 'image', worker: 'local', referenceImage: 'REPLACE_WITH_IMAGE_ID', aspectRatio: '16:9',
+        prompt: 'Change the jumper to forest green. Keep the face, lighting and setting.' }, ['image']),
+    ],
+  },
+  presenter: {
+    title: 'Make a spoken presenter video locally or on RunPod',
+    tips: ['The first example stays on the Mac. The second needs authorised RunPod processing. Narration runs locally in both cases.',
+      'For a photographic set, check GET /v1/scenes for available scene and angle pairs. These use RunPod. Hands and props can stay still.',
+      'Use a brief test take and check lip sync and framing before committing to a long script.'],
+    examples: [
+      example({ mode: 'video', worker: 'local', preset: 'matthew-business', text: audio.text, output: { camera: 'edited' } }, ['video']),
+      example({ mode: 'video', videoWorker: 'runpod', voiceWorker: 'local', text: audio.text, camera: { style: 'cinematic' } }, ['video']),
+    ],
+  },
+  recording: {
+    title: 'Keep an approved voice recording for a new presenter video',
+    tips: ['Check the intended completed job has canReuseRecording true. Read GET /v1/generations/{id}/recording-copy for the editable body.',
+      'Replace the placeholder with that job ID. Leave out new text and voice options. This path can require paid RunPod video.',
+      'Verify the saved WAV when an identical recording matters. Video audio is encoded separately.'],
+    examples: [example({ recordingFrom: 'REPLACE_WITH_COMPLETED_JOB_ID', output: { camera: 'cinematic' } }, ['video'])],
+  },
+  production: {
+    title: 'Combine sections into one timeline',
+    tips: ['Upload approved media to /v1/media first. Use a duration for a title, graphic or spacer.',
+      'Avatar sections need authorised RunPod video. See the full guide for overlays, transitions and section revisions.'],
+    options: productionCapabilities,
+    examples: [example({ title: 'Opening card', timeline: [{ id: 'intro', duration: 3,
+      visual: { type: 'title', template: 'clean-intro', headline: 'The weekly update' } }] }, ['video', 'bundle'], '/v1/productions')],
+  },
+  queue: {
+    title: 'Submit once, monitor progress and recover safely',
+    tips: ['Check /v1/health and /v1/queue. Check /v1/cloud before remote work. Respect paused jobs and other users.',
+      'Send application/json and an Idempotency-Key. Save the returned id. HTTP 202 means accepted.',
+      'Poll the job every 3–5 seconds with a bounded wait. Hybrid jobs can return to queued between stages.',
+      'On timeout, check the original job. On 409 check state and key reuse. On 422 correct the request. Review failed jobs before retrying.',
+      'For completed jobs resolve files paths against the Studio origin and verify the download. Fixed video can use files.presenter. Silent scenes have no audio track.'],
+    states: ['queued', 'running', 'paused', 'cancelling', 'completed', 'failed', 'cancelled'],
+  },
+}
+export const topicNames = Object.keys(topics)
+export function guide(topic) {
+  if (topic !== undefined && !Object.hasOwn(topics, topic)) return null
+  const common = { version: guideVersion, readOnly: true, links, rules }
+  if (topic !== undefined) return { ...common, topic, ...topics[topic] }
+  return {
+    ...common, name: 'Fewzen Generation Studio',
+    topics: topicNames.map(id => ({ id, title: topics[id].title, path: links.index + '/' + id })),
+  }
+}

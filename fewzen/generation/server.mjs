@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { shots, catalogue, jpeg } from './scenes.mjs'
 import { spec } from './spec.mjs'
+import { guide, markdown } from './guide.mjs'
 import { chat } from './chat.mjs'
 import { cloudManager } from './cloud.mjs'
 import { recordingCopy } from './routing.mjs'
@@ -293,8 +294,13 @@ export async function start(home, port, address, cloud = null) {
       }
       if (read && (path === '/llms.txt' || path === '/v1/guide.md')) {
         res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-        res.end(await readFile(new URL('./AI-GUIDE.md', import.meta.url)))
+        res.end(await markdown())
         return
+      }
+      if (read && (path === '/v1/guide' || path.startsWith('/v1/guide/'))) {
+        const page = guide(path.slice('/v1/guide/'.length) || undefined)
+        check(page, 'Unknown guide topic. See /v1/guide for available topics.', 404)
+        return send(page)
       }
       if (read && path === '/v1/cloud') return send(cloud?.current() ?? { status: 'offline' })
       if (post && ['/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {

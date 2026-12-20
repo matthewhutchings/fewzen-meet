@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const readRoutes = new Set(['/', '/llms.txt', '/v1/guide.md', '/v1/cloud'])
-const readAPI = /^\/v1\/(?:health|openapi\.json|events|scenes|queue|capabilities|presets|avatars|voices|files|media|generations|productions)(?:\/|$)/
+const readAPI = /^\/v1\/(?:guide|health|openapi\.json|events|scenes|queue|capabilities|presets|avatars|voices|files|media|generations|productions)(?:\/|$)/
 const writeAPI = /^\/v1\/(?:assets|media|generations|productions|batches|queue)(?:\/|$)/
 
 export function gateway({ hostname, username, password, token }, port = 8791) {

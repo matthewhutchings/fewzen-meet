@@ -19,6 +19,8 @@ cd /tmp/comfy
 python /tmp/wan/render.py /tmp/wan/example.json --out /tmp/takes
 ```
 
+The renderer decodes the temporary MP4 and rejects black frames before reporting success. If this happens, check the worker log for numerical errors and confirm the remaining GPU budget before retrying. This check cannot assess lip sync or physical movement.
+
 Download the MP4 and verify it locally before releasing the worker. Save the recipe, source media and native render for each selected take. Releasing a temporary worker discards local files. Idle time on a running worker is billable.
 
 ## Choose shot length and motion

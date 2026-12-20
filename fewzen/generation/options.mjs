@@ -1,4 +1,5 @@
 import { motionClips } from '../three/motion-library.mjs'
+import { randomInt } from 'node:crypto'
 import { defaults as performanceDefaults, poseLimits, styles, moods } from '../three/performance.mjs'
 import languages from '../lab/languages.json' with { type: 'json' }
 import { choices, emotions, cues, filmSettings, catalogue } from '../lab/film.mjs'
@@ -88,6 +89,76 @@ export function tuned(job) {
 }
 
 export const voiceMessage = 'Only Ming 3.0 Tuned is enabled. Submit the script for fresh local narration.'
+
+export const imageOptions = {
+  worker: 'local',
+  subject: 'matthew',
+  referenceImage: ['generation', 'media'],
+  engine: 'flux2-klein-4b',
+  sizes: { '1:1': [1024, 1024], '4:5': [896, 1120], '16:9': [1280, 720], '9:16': [720, 1280] },
+}
+export const sceneVideoOptions = {
+  worker: 'local',
+  referenceImage: imageOptions.referenceImage,
+  engine: 'fastwan-2.2-5b',
+  subjects: ['scene', 'matthew'],
+  sizes: { '16:9': [768, 432], '9:16': [432, 768], '1:1': [576, 576] },
+  seconds: [2, 3, 4, 5],
+  fps: 16,
+}
+
+function schedule(input) {
+  check(input.reference === undefined || str(input.reference, 180), 'Check reference')
+  const at =
+    input.scheduledAt === undefined
+      ? 0
+      : typeof input.scheduledAt === 'string'
+        ? Date.parse(input.scheduledAt)
+        : NaN
+  check(Number.isFinite(at), 'Invalid scheduledAt')
+  return { at, priority: pick('priority', input.priority ?? 'normal'), reference: input.reference }
+}
+
+export function resolveVisual(input) {
+  const video = input.mode === 'video'
+  const options = video ? sceneVideoOptions : imageOptions
+  keys(input, [
+    'mode', 'worker', 'prompt', 'aspectRatio', 'seed', 'title', 'reference', 'priority', 'scheduledAt', 'referenceImage',
+    ...(video ? ['seconds', 'subject'] : []),
+  ])
+  const {
+    worker = 'local', prompt, aspectRatio = video ? '16:9' : '4:5', seed = randomInt(2 ** 32),
+    title = video ? 'Scene video' : input.referenceImage ? 'Reference image edit' : 'Matthew portrait',
+  } = input
+  check(worker === 'local', 'Images and scene videos run on this Mac only')
+  check(str(prompt, 1200), 'Describe the scene in 1–1200 characters')
+  check(str(title, 160), 'Check title')
+  check(typeof aspectRatio === 'string' && Object.hasOwn(options.sizes, aspectRatio), 'Invalid aspectRatio')
+  check(Number.isInteger(seed) && seed >= 0 && seed < 2 ** 32, 'Use an integer seed from 0 to 4294967295')
+  const [width, height] = options.sizes[aspectRatio]
+  const job = {
+    ...schedule(input),
+    worker,
+    mode: input.mode,
+    prompt: prompt.trim(),
+    script: { title: title.trim(), engine: options.engine },
+  }
+  const { referenceImage } = input
+  check(referenceImage === undefined || (typeof referenceImage === 'string' &&
+    /^(?:media_[a-f0-9]{24}|gen_[a-f0-9-]{36})$/.test(referenceImage)), 'Use a Studio image job ID or an uploaded photo ID')
+  const shape = { aspectRatio, width, height, seed, ...(referenceImage ? { referenceImage } : {}) }
+  if (!video) return { ...job, image: { subject: referenceImage ? 'reference' : imageOptions.subject, ...shape } }
+  const { subject = 'scene', seconds = 3 } = input
+  check(!referenceImage || subject === 'scene', 'Choose a reference image or Matthew’s saved portraits')
+  check(options.subjects.includes(subject), 'Choose scene or matthew')
+  check(options.seconds.includes(seconds), 'Choose 2, 3, 4 or 5 seconds')
+  check(!/[<>]|__|embedding:/i.test(prompt), 'Use plain scene descriptions without model instructions')
+  return {
+    ...job,
+    sceneVideo: { ...shape, subject, seconds, fps: options.fps },
+    ...(subject === 'matthew' ? { stillSize: imageOptions.sizes[aspectRatio] } : {}),
+  }
+}
 
 export function cloudZoom(framing, zoom) {
   const presets = { wide: 1, medium: 1.12, close: 1.24 }
@@ -365,14 +436,6 @@ export function resolveJob(input, { neural = false } = {}) {
         mode === 'video'),
     'Supply a room asset ID for edited video',
   )
-  check(input.reference === undefined || str(input.reference, 180), 'Check reference')
-  const at =
-    input.scheduledAt === undefined
-      ? 0
-      : typeof input.scheduledAt === 'string'
-        ? Date.parse(input.scheduledAt)
-        : NaN
-  check(Number.isFinite(at), 'Invalid scheduledAt')
   return {
     script,
     brief: input.brief,
@@ -388,9 +451,7 @@ export function resolveJob(input, { neural = false } = {}) {
     mastering: pick('mastering', v.mastering ?? (takeA ? 'warm' : 'standard')),
     performance,
     room: input.room,
-    at,
-    priority: pick('priority', input.priority ?? 'normal'),
-    reference: input.reference,
+    ...schedule(input),
     audio: mode === 'audio' || output.audio !== false,
     captions: output.captions !== false,
     review:

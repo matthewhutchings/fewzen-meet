@@ -1,12 +1,30 @@
 import { apiCapabilities as c } from './video-policy.mjs'
+import { topicNames } from './guide.mjs'
 
 const text = { type: 'string' }
 const enumeration = (values) => ({ type: 'string', enum: values })
+const scriptMode = enumeration(c.mode.filter((mode) => mode !== 'image'))
 const object = (properties) => ({ type: 'object', properties })
 const input = { $ref: '#/components/schemas/Generation' }
 const productionInput = { $ref: '#/components/schemas/Production' }
 const productionJobRef = { $ref: '#/components/schemas/ProductionJob' }
 const mediaRef = { $ref: '#/components/schemas/Media' }
+const imageInput = {
+  mode: enumeration(['image']),
+  referenceImage: { ...text, description: 'Completed Studio image or opening still job ID (gen_...), or uploaded photo ID (media_...). Replaces the default portraits.' },
+  prompt: { ...text, minLength: 1, maxLength: 1200, description: 'Describe a new photograph of Matthew.' },
+  aspectRatio: { ...enumeration(Object.keys(c.image.sizes)), default: '4:5' },
+  seed: { type: 'integer', minimum: 0, maximum: 4294967295 },
+}
+const sceneVideoInput = {
+  mode: enumeration(['video']),
+  referenceImage: { ...text, description: 'Opening image from Studio (gen_...) or local media (media_...). Omit subject when using a reference.' },
+  prompt: { ...text, minLength: 1, maxLength: 1200, description: 'Describe the action in one silent shot.' },
+  subject: { ...enumeration(c.sceneVideo.subjects), default: 'scene' },
+  aspectRatio: { ...enumeration(Object.keys(c.sceneVideo.sizes)), default: '16:9' },
+  seconds: { type: 'integer', enum: c.sceneVideo.seconds, default: 3 },
+  seed: imageInput.seed,
+}
 const script = object({
   worker: {
     ...enumeration(c.worker),
@@ -41,7 +59,7 @@ const script = object({
   brief: text,
   preset: enumeration(Object.keys(c.presets)),
   priority: enumeration(c.priority),
-  mode: enumeration(c.mode),
+  mode: scriptMode,
   scheduledAt: { type: 'string', format: 'date-time' },
   voice: {
     oneOf: [
@@ -93,7 +111,7 @@ const script = object({
   output: {
     oneOf: [
       object({
-        mode: enumeration(c.mode),
+        mode: scriptMode,
         camera: enumeration(c.camera),
         encoder: enumeration(c.encoder),
         background: enumeration(c.background),
@@ -164,6 +182,18 @@ operation('get', 'scenes/{key}.jpg', 'Preview a registered shot').responses[200]
 operation('get', 'guide.md', 'Read the AI agent guide').responses[200].content = {
   'text/plain': { schema: text },
 }
+const guideFields = { version: text, readOnly: flag, rules: { type: 'array', items: text }, links: { type: 'object', additionalProperties: text } }
+operation('get', 'guide', 'Discover Studio workflows and request examples').responses[200].content =
+  jsonContent(object({ ...guideFields, name: text,
+    topics: { type: 'array', items: object({ id: enumeration(topicNames), title: text, path: text }) } }))
+const topicGuide = operation('get', 'guide/{topic}', 'Get task-specific guidance and request examples')
+topicGuide.parameters[0].schema = enumeration(topicNames)
+topicGuide.responses[200].content = jsonContent(object({
+  ...guideFields, topic: enumeration(topicNames), title: text, tips: { type: 'array', items: text },
+  options: { type: 'object' }, upload: { type: 'object' }, states: { type: 'array', items: text },
+  examples: { type: 'array', items: object({ method: text, endpoint: text, body: { type: 'object' },
+    poll: text, files: { type: 'array', items: text } }) },
+}))
 operation('get', 'cloud', 'Read RunPod queue worker availability')
 operation('get', 'media', 'List uploaded production media')
 operation('get', 'media/{id}', 'Read uploaded media metadata')
@@ -278,8 +308,8 @@ export const spec = {
   openapi: '3.0.3',
   info: {
     title: 'Fewzen Generation',
-    version: '1.1.0',
-    description: 'Read GET /llms.txt first for worker selection, paid operations and recovery.',
+    version: '1.2.0',
+    description: 'Start with GET /v1/guide for workflows and examples. GET /llms.txt contains the full manual.',
   },
   components: {
     schemas: {
@@ -304,6 +334,24 @@ export const spec = {
           worker: enumeration(['local', 'runpod']),
           voiceWorker: enumeration(['local', 'runpod']),
           engine: text,
+          sceneVideo: object({
+            referenceImage: sceneVideoInput.referenceImage,
+            subject: sceneVideoInput.subject,
+            aspectRatio: sceneVideoInput.aspectRatio,
+            seconds: sceneVideoInput.seconds,
+            seed: sceneVideoInput.seed,
+            width: number,
+            height: number,
+            fps: number,
+          }),
+          image: object({
+            subject: enumeration(['matthew', 'reference']),
+            referenceImage: imageInput.referenceImage,
+            aspectRatio: imageInput.aspectRatio,
+            seed: imageInput.seed,
+            width: number,
+            height: number,
+          }),
           profile: enumeration([...c.cloudProfiles, 'classic']),
           canReuseRecording: flag,
           angles: { type: 'array', items: text },
@@ -336,15 +384,37 @@ export const spec = {
             type: 'object',
             additionalProperties: text,
             description:
-              'Relative download paths. Use video or presenter, audio, bundle and other keys when present.',
+              'Relative download paths. Use image for the portrait PNG, video or presenter, audio or bundle.',
           },
         }),
         required: ['id', 'worker', 'status', 'files'],
       },
       Generation: {
-        ...script,
+        ...object({
+          ...script.properties, ...imageInput, ...sceneVideoInput, mode: enumeration(c.mode),
+          aspectRatio: enumeration([...new Set([...imageInput.aspectRatio.enum, ...sceneVideoInput.aspectRatio.enum])]),
+          prompt: { ...text, minLength: 1, maxLength: 1200, description: 'Image or silent scene description' },
+        }),
         additionalProperties: false,
-        oneOf: ['text', 'brief', 'lines', 'recordingFrom'].map((k) => ({ required: [k] })),
+        oneOf: [
+          {
+            ...script,
+            additionalProperties: false,
+            oneOf: ['text', 'brief', 'lines', 'recordingFrom'].map((k) => ({ required: [k] })),
+          },
+          ...[imageInput, sceneVideoInput].map((fields) => ({
+            ...object({
+              ...fields,
+              worker: enumeration(['local']),
+              title: text,
+              priority: script.properties.priority,
+              reference: text,
+              scheduledAt: script.properties.scheduledAt,
+            }),
+            required: ['mode', 'prompt'],
+            additionalProperties: false,
+          })),
+        ],
         example: { title: 'Welcome', text: 'Welcome to Fewzen.' },
       },
       Media: object({

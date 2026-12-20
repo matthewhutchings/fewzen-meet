@@ -25,6 +25,34 @@ def request(path, data=None):
         raise RuntimeError(e.read(1500).decode(errors="replace")) from e
 
 
+def check_take(path):
+    """A successful GPU job can still encode black frames after a numerical error."""
+    frames = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-vf",
+            "scale=32:18:flags=area,format=gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+    size = 32 * 18
+    if not frames or len(frames) % size:
+        raise RuntimeError("Wan produced no complete video frames")
+    for offset in range(0, len(frames), size):
+        if max(frames[offset : offset + size]) <= 1:
+            raise RuntimeError(f"Wan produced a black frame at index {offset // size}")
+
+
 def render(recipe, destination):
     nodes = graph(**recipe)
     target = destination / (recipe["name"] + ".mp4")
@@ -119,7 +147,11 @@ def render(recipe, destination):
             proc.stdin.write(path.read_bytes())
     if proc.returncode:
         raise RuntimeError("Encoding failed")
-    tmp.replace(target)
+    try:
+        check_take(tmp)
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
     print("DONE", target, flush=True)
 
 

@@ -1,0 +1,40 @@
+# FastWan 2.2 TI2V. Decode the saved latent sequence with MLX on Apple Silicon.
+var {
+    model_path = ""
+    text_path = ""
+    vae_path = ""
+    output_path = ""
+    prompt = ""
+    first_frame_path = ""
+    use_image = false
+    width = 768
+    height = 448
+    frames = 49
+    seed = 1024
+}
+fn main() {
+    family = "wan2_2_ti2v"
+    model = load_dit(model_path, family = family, flash_attn_mode = "on")
+    text = load_text_encoder(text_path, family = family, t5_path = text_path, flash_attn_mode = "off")
+    vae = load_vae(vae_path, family = family, flash_attn_mode = "off")
+    rng = make_rng("cuda", seed = seed)
+    shape = latent_shape(vae, width = width, height = height, frames = frames)
+    blank = tensor::zeros(shape)
+    base = if use_image {
+        enc = tensor::load(first_frame_path)
+        tensor::replace_slice(blank, vae_to_dit_latents(vae, enc), axis = 2, start = 0)
+    } else { blank }
+    cond = encode_prompt(text, prompt, width = width, height = height)
+    pred = predictor(model, cond)
+    steps = tensor::vector([1.0, 0.757, 0.522, 0.0])
+    noisy = add_noise(pred, base, tensor::randn_like(base, rng = rng), sigma = steps[0])
+    result = if use_image {
+        fill = tensor::full([shape[0], shape[1], shape[2], 1, 1], 1)
+        mask = tensor::index_fill(fill, axis = 2, indices = [0], value = 0)
+        sample(noisy, steps, predict = pred, method = "lcm", rng = rng, base = base, denoise_mask = mask, mask_input = true)
+    } else {
+        sample(noisy, steps, predict = pred, method = "lcm", rng = rng)
+    }
+    saved = tensor::save(output_path, dit_to_vae_latents(vae, result))
+    return {output_path = saved}
+}

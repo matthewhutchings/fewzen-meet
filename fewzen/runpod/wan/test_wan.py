@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from finish import positions
 from graph import graph
-from render import render
+from render import check_take, render
 
 
 def recipe(**changes):
@@ -28,6 +28,19 @@ def recipe(**changes):
 
 
 class TakeTests(unittest.TestCase):
+    @patch("render.subprocess.check_output")
+    def test_rejects_black_frames_even_beyond_a_good_opening(self, decode):
+        visible = bytes([0, 0, 90, 155]) * 144
+        decode.return_value = visible * 3
+        check_take(Path("ok.mp4"))
+        decode.return_value = visible + bytes(576) + visible
+        with self.assertRaisesRegex(RuntimeError, "black frame at index 1"):
+            check_take(Path("failed.mp4"))
+        for data in (b"", visible[:-1]):
+            decode.return_value = data
+            with self.assertRaisesRegex(RuntimeError, "complete video frames"):
+                check_take(Path("empty.mp4"))
+
     def test_single(self):
         g = graph(**recipe())
         data = {v["class_type"]: v["inputs"] for v in g.values()}
