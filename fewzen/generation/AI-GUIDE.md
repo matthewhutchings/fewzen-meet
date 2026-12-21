@@ -305,3 +305,14 @@ Read the response’s `error` field before retrying.
 | 5xx or connection failure | Check the job first. If the submission outcome is unknown, retry with the original key and identical body. |
 
 For unresolved issues share the job ID, stage and error with support. Omit credentials, private scripts and unrelated account data.
+
+## 9. Have a live conversation
+
+Use the Studio bearer token. Check `GET /v1/live/status` for `enabled`, `busy` and `cloud.status`. A caller joins on the Studio Mac. Matthew uses Ming Tuned and the live 3D avatar.
+
+1. Choose `local` for speech on the Mac. For faster streaming, choose `runpod`. Only with explicit approval for paid GPU time and transfer of the voice clip and reference transcript, send `POST /v1/live/enable` with `{"minutes":30}` as JSON. This is a separate worker from video generation. Poll status until `cloud.status` is `online`. After a timeout or 409, check status before doing anything else.
+2. Send `POST /v1/live/sessions` with `{"worker":"local"}` or `{"worker":"runpod"}`. HTTP 201 returns a private `joinUrl` and `id`. Keep both private. A reservation never starts a GPU or microphone.
+3. Open the URL on the Studio Mac. The caller starts the paid conversation and grants microphone access. OpenAI receives microphone audio and supplies text replies. RunPod receives reply text if selected. Recording, workspace access and API transcript sharing are separate opt-ins. Get everyone’s consent before enabling them.
+4. Read `GET /v1/live/sessions/{id}` for `waiting`, `connected` or `ended`. The session lasts at most 30 minutes and respects the GPU deadline. `stopAt` uses Unix milliseconds.
+5. End with `POST /v1/live/sessions/{id}/end` and `{}`. The live GPU shuts down after five idle minutes or at its deadline, including setup. No automatic renewal.
+6. With the caller’s permission, `GET /v1/live/sessions/{id}/transcript` returns temporary captions. They can contain interrupted replies. A 403 means sharing is off. Session data expires 30 minutes after the call or when the service restarts.

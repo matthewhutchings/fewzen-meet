@@ -1,37 +1,19 @@
-# Matthew cloud trial
+# Matthew cloud workers
 
-Open the private launcher in Chrome. The launcher contains an access secret. Keep it private, especially when Fewzen tools are connected. The same file works in Chrome on another computer while the pod is up. It loads the cloud app over HTTPS and removes the access fragment from the address bar. Only one call runs at a time.
+Use [Matthew Live](../v3/README.md) for real-time calls. The legacy Qwen voice launcher is disabled. Ming Tuned speech runs on this Mac or on its own temporary live worker. Use the live app to enable that GPU for up to 30 minutes. A paid speech session transfers clip 013 and its transcript. The service sends individual reply texts to the worker. The browser renders the avatar on this Mac.
 
-```sh
-open -a "Google Chrome" .fewzen-avatar/runpod/launch.html
-node fewzen/runpod/control.mjs status
-```
+Use [Generation Studio](../generation/README.md) for prepared video. Its GPU receives prepared audio and avatar assets separately. An allocation for one workflow does not power the other.
 
-The browser captures the microphone, detects pauses and interruptions and decodes VP8 and PCM. The pod runs Whisper small.en, Qwen3 4B Instruct, Qwen3 TTS Base with Matthew clip 013, and the existing 3D rig in Chromium using NVIDIA Vulkan WebGL. There is no OpenAI request or fallback. The control API uses the Runpod key on the deployment machine only. The optional Fewzen key is passed over HTTPS and held in server memory. The MCP bridge applies the selected approval policy for the call. Keep **Review changes** selected while assessing tool accuracy. Anyone with the launcher can select hands-free mode.
-
-**End** releases the call. Runpod charges while the GPU remains allocated, including when no calls are active. The automatic stop is measured from allocation. The pod uses temporary container storage. To release it immediately, the following command permanently terminates the trial pod and discards its environment.
+For the live speech worker, a copy of the pinned Ming source checkout is required at `.fewzen-avatar/matthew/ming/source`, installed by `bash fewzen/lab/setup-matthew.sh`. Run the live server on the Studio Mac. Read `GET /v1/guide/live` for API usage. To inspect or release an idle live worker manually, use the following commands from the repository root.
 
 ```sh
-node fewzen/runpod/control.mjs terminate
+FEWZEN_MING_LIVE=1 node fewzen/runpod/control.mjs status
+FEWZEN_MING_LIVE=1 node fewzen/runpod/control.mjs terminate
 ```
-
-Recording is optional. Save the WebM and transcript from the page after ending a call. The cloud trial does not automatically archive to the Mac history server. Avoid long recordings because the browser buffers them in memory.
-
-## Fresh deployment
-
-Run from the meetings repository with Node 25, Python 3, tar, the installed three.js dependencies and the original private assets. A fresh launch incurs GPU charges. Remove the stopped trial pod before provisioning a replacement. The argument specifies hours from 0.5 to 2. The script checks the secure cloud rate and requires automatic stop. If a request fails during allocation, check the Runpod console before retrying.
-
-```sh
-node fewzen/runpod/launch.mjs 2 --fewzen
-```
-
-Set RUNPOD_API_KEY in the ignored root .env. Include --fewzen only to enable FEWZEN_MCP_KEY on this pod. Without that option untick Fewzen MCP before starting. Deployment uses an allowlist of render assets, an approved voice reference and the application files. It does not copy workspace history or .env. First installation downloads models and Chromium and can take several minutes. This is a temporary development deployment, with no background restart after automatic stop.
 
 ## Video generation
 
-For directed offline presenter footage on a dedicated GPU, see the [Wan speech-to-video workflow](wan/README.md). The instructions below cover video in the live launcher.
-
-Use [Generation Studio](../generation/README.md) on the Mac for new jobs. The pod lists completed files and accepts prepared narration for animation only. Live calls are separate.
+For directed offline presenter footage on a dedicated GPU, see the [Wan speech-to-video workflow](wan/README.md). The following legacy trial details apply to the original video backend.
 
 Send the launch secret as an Authorization Bearer token over HTTPS. Keep it out of URLs and logs.
 

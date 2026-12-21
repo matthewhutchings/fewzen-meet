@@ -1,3 +1,5 @@
+import { liveAPI } from './live-api.mjs'
+import { liveCloud } from './voice-cloud.mjs'
 import { history } from './history.mjs'
 // Loopback-only demo. No provider credentials in the browser or the LAN queue.
 import { readFile, lstat } from 'node:fs/promises'
@@ -30,7 +32,9 @@ export function routes(
   request = fetch,
   mcpKey = () => credential('FEWZEN_MCP_KEY'),
   connect = discover,
+  cloud = { status: () => ({ status: 'offline' }), start: () => { throw Error('Live GPU management disabled') } },
 ) {
+  const live = liveAPI(cloud, async () => !!(await key()))
   const archive = history()
   const connections = new Map()
   const expire = setInterval(() => {
@@ -39,6 +43,7 @@ export function routes(
   expire.unref()
   let pending = false
   return async (req, res, path, host) => {
+    if (await live(req, res, path, host)) return true
     if (path.startsWith('/history/')) return archive(req, res, path, host)
     function send(status, value, type = 'text/plain') {
       res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' })
@@ -52,7 +57,7 @@ export function routes(
     if (path === '/live/status' && req.method === 'GET')
       return send(
         200,
-        JSON.stringify({ enabled: !!(await key()), fewzen: !!(await mcpKey()) }),
+        JSON.stringify({ enabled: !!(await key()), fewzen: !!(await mcpKey()), cloud: cloud.status() }),
         'application/json',
       )
     if (path.startsWith('/fewzen/')) {
@@ -95,7 +100,8 @@ export function routes(
         return send(502, 'Fewzen request failed. Check permissions and current state before retrying.')
       }
     }
-    if (!['/live/session', '/live/realtime', '/live/matthew'].includes(path)) return false
+    if (path === '/live/session' || path === '/live/realtime') return send(410, 'Use Matthew with Ming Tuned')
+    if (path !== '/live/matthew') return false
     if (req.method !== 'POST' || req.headers.origin !== 'http://' + host)
       return send(403, 'Local requests only')
     if (req.headers['content-type'] !== 'application/sdp') return send(415, 'Expected SDP')
@@ -130,69 +136,28 @@ export function routes(
           ' The server guide is available via get_workspace_guide. Use fewzen_find for schemas. Available names: ' +
           link.api.names.join(', ')
         : ''
-      const live = path === '/live/session'
-      const instructions =
-        intro +
-        (link
-          ? (live
-              ? approvalPrompt(link.level) +
-                ' Delegate every Fewzen request to your backend immediately, including corrections and follow-ups. Pass the project name and original task together.'
-              : '') +
-            ' Fewzen checks email by project only. For a general inbox request ask which company to check. Use the answer to check project emails immediately. Wait for results before reporting access or findings. Avoid filler and repeated promises. If corrected, recheck before answering.'
-          : ' You have no access to private records or external tools.')
-      let body
-      if (live) {
-        headers['Content-Type'] = 'application/json'
-        body = JSON.stringify({
-          session: {
-            model: 'gpt-live-1.2',
-            instructions,
-            ...(link
-              ? {
-                  delegation: {
-                    type: 'responses',
-                    responses: {
-                      model: 'gpt-6-luna',
-                      instructions: rules,
-                      tools: tools.map((t) => ({ ...t, strict: false })),
-                      parallel_tool_calls: false,
-                    },
-                  },
-                }
-              : {}),
-            audio: { output: { voice: 'cedar' } },
+      const instructions = intro +
+        (link ? ' ' + rules + ' Check email by project. Ask which company if unclear. Wait for results before reporting findings.'
+          : ' You have no access to private records or external tools.') +
+        ' Speak in short turns. Answer directly in one natural sentence, usually under twelve words. ' +
+        'Use contractions. A brief hesitation is fine when you are genuinely thinking. Avoid stock openings, lists and markdown. Spell out dates and numbers.'
+      const body = new FormData()
+      body.set('sdp', sdp)
+      body.set('session', JSON.stringify({
+        type: 'realtime',
+        model: 'gpt-realtime-2.1',
+        ...(link ? { tools } : {}),
+        instructions,
+        output_modalities: ['text'],
+        audio: {
+          input: {
+            turn_detection: { type: 'server_vad', create_response: true, interrupt_response: true },
+            ...(req.headers['x-live-transcript'] === 'yes' ? { transcription: { model: 'gpt-4o-mini-transcribe' } } : {}),
           },
-          transport: { type: 'webrtc', sdp },
-        })
-      } else {
-        body = new FormData()
-        body.set('sdp', sdp)
-        body.set(
-          'session',
-          JSON.stringify({
-            type: 'realtime',
-            model: 'gpt-realtime-2.1',
-            ...(link ? { tools } : {}),
-            ...(path === '/live/matthew'
-              ? {
-                  instructions:
-                    instructions +
-                    ' ' +
-                    rules +
-                    ' Lead with the answer in one conversational sentence under 180 characters. Use contractions, natural pauses and plain spoken English. Spell out dates and numbers. Skip preambles and markdown.',
-                  output_modalities: ['text'],
-                  audio: {
-                    input: {
-                      turn_detection: { type: 'server_vad', create_response: true, interrupt_response: true },
-                    },
-                  },
-                }
-              : { instructions: instructions + ' ' + rules, audio: { output: { voice: 'cedar' } } }),
-          }),
-        )
-      }
+        },
+      }))
       const response = await request(
-        'https://api.openai.com/v1/' + (live ? 'live/sessions' : 'realtime/calls'),
+        'https://api.openai.com/v1/realtime/calls',
         { method: 'POST', headers, body, signal: AbortSignal.timeout(20000), redirect: 'error' },
       )
       if (!response.ok) {
@@ -210,7 +175,7 @@ export function routes(
             reason,
         )
       }
-      const answer = live ? (await response.json()).transport?.sdp : await response.text()
+      const answer = await response.text()
       if (!answer?.startsWith('v=0')) throw Error('Invalid answer')
       return send(200, answer, 'application/sdp')
     } catch {
@@ -221,6 +186,8 @@ export function routes(
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await start(8793, null, routes())
+  const cloud = liveCloud()
+  await cloud.probe()
+  const server = await start(8794, null, routes(undefined, undefined, undefined, undefined, cloud))
   console.log('Open http://127.0.0.1:' + server.address().port + '/live')
 }

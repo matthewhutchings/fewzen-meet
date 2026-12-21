@@ -6,6 +6,22 @@ import { detector, loadVisemes, speechMotion } from './visemes.mjs'
 
 const $ = (id) => document.getElementById(id)
 const config = await fetch('/live/status').then((r) => r.json())
+const reservation = location.hash.slice(1)
+if (reservation) history.replaceState(null, '', '/live')
+async function post(path, payload = {}, signal) {
+  const r = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal,
+  })
+  const data = await r.json()
+  if (!r.ok) throw Error(data.error || 'Session unavailable')
+  return data
+}
+const info = reservation && /^[a-f0-9-]{36}$/.test(reservation)
+  ? await post('/live/client/' + reservation + '/info').catch(() => null) : null
+if (reservation && info?.status !== 'waiting') config.enabled = false
+if (info) $('model').value = info.worker
+$('model').querySelector('[value="runpod"]').disabled = config.cloud?.status !== 'online'
+$('share').disabled = !info
 let model,
   render,
   ready = false
@@ -50,7 +66,7 @@ function draw(now) {
   }
   requestAnimationFrame(draw)
 }
-$('mcp').checked = config.fewzen
+$('mcp').checked = false
 $('activity').textContent = config.fewzen
   ? 'Requested data goes to OpenAI'
   : 'Add FEWZEN_MCP_KEY to .env and refresh'
@@ -83,10 +99,39 @@ function ui(state, note = '') {
   $('state').textContent = state
   $('status').textContent = note
   $('start').disabled = !ready || !!active || !config.enabled
-  $('model').disabled = !!active
+  $('model').disabled = !!active || !!reservation
+  $('share').disabled = !!active || !info
+  $('enableGPU').disabled = !!active
   $('stop').hidden = !active
   $('mute').hidden = !active?.mic
 }
+function showGPU(gpu) {
+  const online = gpu.status === 'online'
+  const option = $('model').querySelector('[value="runpod"]')
+  option.disabled = !online
+  $('enableGPU').hidden = !!reservation || !['offline', 'expired'].includes(gpu.status)
+  $('gpuState').textContent = 'Live RunPod · ' + gpu.status +
+    (gpu.stopAt ? ' · Stops by ' + new Date(gpu.stopAt).toLocaleTimeString() : '') +
+    (gpu.status === 'error' ? ' · Check the deployment before retrying.' : '')
+}
+showGPU(config.cloud)
+$('enableGPU').onclick = async () => {
+  if (active || !confirm('Start a paid 30-minute GPU, including setup? This sends your approved voice clip and transcript to RunPod. The GPU costs up to $0.45 and stops after five idle minutes.')) return
+  $('enableGPU').disabled = true
+  try {
+    showGPU(await post('/v1/live/enable', { minutes: 30 }))
+  } catch (err) {
+    $('status').textContent = err.message
+  } finally { $('enableGPU').disabled = !!active }
+}
+setInterval(async () => {
+  if (active) return
+  try {
+    const r = await fetch('/v1/live/status', { signal: AbortSignal.timeout(4000) })
+    if (r.ok) showGPU((await r.json()).cloud)
+  } catch { $('gpuState').textContent = 'Live service unavailable' }
+}, 5000)
+
 function progress(text) {
   $('phase').textContent = text
 }
@@ -98,7 +143,8 @@ function reveal() {
   $('stage').setAttribute('aria-busy', 'false')
   ui(
     'Ready',
-    config.enabled ? 'Choose your voice and session settings.' : 'Set OPENAI_API_KEY in .env and reload.',
+    config.enabled ? 'Choose where Ming Tuned speaks. RunPod requires an active live GPU.'
+      : reservation ? 'This session is unavailable or has ended.' : 'Conversation provider unavailable.',
   )
 }
 
@@ -171,17 +217,6 @@ Promise.all([prepareStage(), loadVisemes()])
   })
   .catch(failed)
 
-function receive(job, track) {
-  const ctx = job.ctx
-  const stream = new MediaStream([track])
-  // Chrome needs an attached media element to pull decoded remote WebRTC audio.
-  const pull = new Audio()
-  pull.muted = true
-  pull.srcObject = stream
-  pull.play().catch(() => {})
-  const source = ctx.createMediaStreamSource(stream)
-  attach(job, source, { stream, pull })
-}
 function attach(job, source, remote = {}) {
   const ctx = job.ctx
   const tap = new AudioWorkletNode(ctx, 'matthew-tap', { outputChannelCount: [1] })
@@ -220,6 +255,7 @@ function attach(job, source, remote = {}) {
 function finish(job, message = 'Ended') {
   if (active !== job) return
   active = null
+  if (info) config.enabled = false
   if (job.approvalLevel) {
     level.value = 'review'
     showApprovals()
@@ -228,6 +264,10 @@ function finish(job, message = 'Ended') {
   clearTimeout(job.timeout)
   clearTimeout(job.end)
   job.journal?.finish(message, { frames: job.count, peakJaw: job.maxJaw, visemes: job.mouth.events.length })
+  clearInterval(job.pulse)
+  if (job.client) {
+    void post(job.client + '/end', { captions: job.captions.splice(0, 50) }).catch(() => {})
+  }
   job.abort.abort()
   job.mic?.getTracks().forEach((t) => t.stop())
   job.peer.close()
@@ -252,11 +292,7 @@ function end() {
   if (!job || job.closing) return
   job.closing = true
   if (job.mic) for (const track of job.mic.getTracks()) track.enabled = false
-  if (job.live && job.dc?.readyState === 'open') {
-    ui('Ending…')
-    job.dc.send(JSON.stringify({ type: 'session.close' }))
-    job.end = setTimeout(() => finish(job, 'Disconnected · final usage unconfirmed'), 5000)
-  } else finish(job)
+  finish(job)
 }
 $('stop').onclick = end
 window.addEventListener('pagehide', () => {
@@ -299,14 +335,11 @@ async function connect() {
     maxJaw: 0,
     count: 0,
     approvalLevel: $('mcp').checked ? level.value : null,
-    local: $('model').value === 'matthew',
-    live: $('model').value === 'session',
+    cloud: $('model').value === 'runpod',
+    captions: [],
   })
   ui('Connecting…')
   job.timeout = setTimeout(() => finish(job, 'Connection timed out'), 35000)
-  peer.ontrack = (e) => {
-    if (active === job && !job.local) receive(job, e.track)
-  }
   peer.addEventListener('connectionstatechange', () => {
     job.journal?.log('connection', { state: peer.connectionState })
     if (peer.connectionState === 'failed') finish(job, 'Connection failed')
@@ -316,7 +349,24 @@ async function connect() {
     await ctx.audioWorklet.addModule('/tap.mjs')
     if (active !== job) return
     $('recordState').textContent = 'Recording off'
-    if (job.local) warmVoice()
+    const session = info || await post('/v1/live/sessions', { worker: $('model').value }, job.abort.signal)
+    if (job !== active) return
+    const client = '/live/client/' + session.id
+    await post(client + '/join', { share: $('share').checked }, job.abort.signal)
+    if (job !== active) {
+      void post(client + '/end').catch(() => {})
+      return
+    }
+    job.client = client
+    job.pulse = setInterval(async () => {
+      if (job.pending) return
+      job.pending = true
+      try {
+        await post(client + '/pulse', { ready: !!job.connected, captions: job.captions.splice(0, 50) }, AbortSignal.timeout(5000))
+      } catch { finish(job, 'Session ended or disconnected') }
+      finally { job.pending = false }
+    }, 1000)
+    if (!job.cloud) warmVoice()
     if ($('retain').checked) {
       job.journal = await record(job, $('model').selectedOptions[0].text, !!job.approvalLevel)
       if (active !== job) {
@@ -339,12 +389,12 @@ async function connect() {
     }
     job.mic = mic
     job.journal?.attach(mic)
-    if (job.local) {
+    {
       const input = ctx.createGain()
       attach(job, input)
       job.voice = localSpeech(ctx, input, (note) => {
         if (active === job) $('status').textContent = note
-      })
+      }, job.cloud ? client + '/speak' : '/speak')
     }
     peer.addTrack(mic.getAudioTracks()[0], mic)
     ui('Connecting to OpenAI…')
@@ -353,21 +403,29 @@ async function connect() {
     dc.onmessage = ({ data }) => {
       if (active !== job) return
       const e = JSON.parse(data)
+      if ($('share').checked) {
+        if (e.type === 'conversation.item.input_audio_transcription.completed' && e.transcript)
+          job.captions.push({ speaker: 'You', text: e.transcript.slice(0, 2048) })
+        if (e.type === 'response.output_text.done' && e.text)
+          job.captions.push({ speaker: 'Matthew', text: e.text.slice(0, 2048) })
+      }
       job.journal?.event(e)
       job.tools?.event(e)
       job.voice?.event(e)
       if (e.type === 'session.closed') return finish(job)
       if (e.type === 'error') return finish(job, 'OpenAI session error')
       if (e.type === 'session.started' || e.type === 'session.created') {
+        job.connected = true
         clearTimeout(job.timeout)
         ui('Connected', 'Speak to Matthew. Use End to close the paid session.')
       }
     }
     const offer = await describe(peer)
-    const response = await fetch('/live/' + $('model').value, {
+    const response = await fetch('/live/matthew', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/sdp',
+        ...($('share').checked || job.journal ? { 'X-Live-Transcript': 'yes' } : {}),
         ...(job.tools ? { 'X-Fewzen-Session': job.tools.id } : {}),
       },
       body: offer.sdp,
@@ -384,12 +442,12 @@ function warmVoice() {
   fetch('/speak/warm', { method: 'POST' }).catch(() => {})
 }
 $('model').onchange = () => {
-  if ($('model').value === 'matthew') warmVoice()
+  if ($('model').value === 'local') warmVoice()
 }
 $('start').onclick = connect
 
-// Use OpenAI for understanding and text. Only the local worker reads the voice reference.
-function localSpeech(ctx, input, note) {
+// The conversation provider supplies text. Only the selected Ming worker synthesises it.
+function localSpeech(ctx, input, note, endpoint) {
   let id,
     buffer = '',
     next = 0,
@@ -408,10 +466,10 @@ function localSpeech(ctx, input, note) {
   }
   async function play(text, signal) {
     if (signal.aborted) return
-    const r = await fetch('/speak', {
+    const r = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text: text.replace(/\bFewzen\b/gi, 'Few-zen').replace(/\bum+\b/gi, '[Uhm]') }),
       signal,
     })
     if (!r.ok) throw Error('Matthew voice unavailable (' + r.status + ')')
@@ -439,14 +497,14 @@ function localSpeech(ctx, input, note) {
           nodes.delete(node)
           node.disconnect()
         }
-        const at = Math.max(next, ctx.currentTime + (received ? 0.01 : 0.09))
+        const at = Math.max(next, ctx.currentTime + (received ? 0.01 : endpoint === '/speak' ? 0.03 : 0.26))
         node.start(at)
         next = at + audio.duration
-        if (!received) note('Matthew · speaking locally')
+        if (!received) note('Matthew · Ming Tuned')
         received = true
       }
     }
-    if (!received && !signal.aborted) throw Error('No local audio returned')
+    if (!received && !signal.aborted) throw Error('Ming Tuned returned no audio')
   }
   function flush(final) {
     while (buffer.trim()) {

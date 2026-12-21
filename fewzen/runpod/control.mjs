@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 process.chdir(fileURLToPath(new URL('../../', import.meta.url)))
 process.umask(0o077)
 const batch = process.env.FEWZEN_BATCH_POD === '1'
-const dir = batch ? '.fewzen-avatar/cloud-queue' : '.fewzen-avatar/runpod'
+const voice = process.env.FEWZEN_MING_LIVE === '1'
+const dir = voice ? '.fewzen-avatar/live-voice' : batch ? '.fewzen-avatar/cloud-queue' : '.fewzen-avatar/runpod'
 mkdirSync(dir, { recursive: true })
 const config = parseEnv(read('.env', 'utf8'))
 const state = dir + '/state.json'
@@ -26,7 +27,7 @@ async function api(path, body, method = body ? 'POST' : 'GET', retries = 0) {
     await sleep(5000 * (retries + 1))
     return api(path, body, method, retries + 1)
   }
-  if (batch && action === 'terminate' && !path && res.status === 404) return null
+  if ((batch || voice) && action === 'terminate' && !path && res.status === 404) return null
   if (!res.ok) throw Error('Runpod HTTP ' + res.status)
   return res.status === 204 ? null : res.json()
 }
@@ -73,6 +74,15 @@ async function put(data, file) {
   console.log('Verified', file, data.length)
 }
 const action = process.argv[2]
+if (voice && !['install-voice', 'terminate', 'status', 'exec'].includes(action))
+  throw Error('Unsupported voice operation')
+if (action === 'install-voice' && voice) {
+  const bundle = execFileSync('python3', ['fewzen/v3/pod_bundle.py'], {
+    input: pass, maxBuffer: 8 * 1024 * 1024,
+  })
+  await put(bundle, 'voice.tgz')
+  await run('set -e; umask 077; mkdir -p /tmp/voice; tar xzf /tmp/voice.tgz -C /tmp/voice; rm /tmp/voice.tgz; nohup bash /tmp/voice/pod_setup.sh </dev/null >/tmp/voice.log 2>&1 &')
+}
 if (action === 'exec') console.log(await run(process.argv[3]))
 if (action === 'upload') {
   const pack = dir + '/assets.tgz'
@@ -131,7 +141,7 @@ if (action === 'deepseek' || action === 'chat-key') {
 if (action === 'terminate') {
   const pod = await api('')
   if (!pod && batch) process.exit(0)
-  if (pod.name !== (batch ? 'fewzen-queue-v1' : 'fewzen-matthew-live-1219')) throw Error('Wrong pod')
+  if (pod.name !== (voice ? 'fewzen-ming-live-v1' : batch ? 'fewzen-queue-v1' : 'fewzen-matthew-live-1219')) throw Error('Wrong pod')
   await api('', undefined, 'DELETE')
   console.log('Terminated', id)
 }

@@ -8,8 +8,15 @@ import { fileURLToPath } from 'node:url'
 process.chdir(fileURLToPath(new URL('../../', import.meta.url)))
 process.umask(0o077)
 const batch = process.argv.includes('--queue')
-if (batch) process.env.FEWZEN_BATCH_POD = '1'
-const dir = batch ? '.fewzen-avatar/cloud-queue' : '.fewzen-avatar/runpod',
+const voice = process.argv.includes('--live-voice')
+if (!batch && !voice) throw Error('Legacy live speech is disabled. Use Matthew Live with Ming Tuned.')
+if (voice && (batch || process.argv[2] !== '0.5')) throw Error('Live speech is limited to 30 minutes')
+if (voice) process.env.FEWZEN_MING_LIVE = '1'
+else {
+  delete process.env.FEWZEN_MING_LIVE
+  process.env.FEWZEN_BATCH_POD = '1'
+}
+const dir = voice ? '.fewzen-avatar/live-voice' : '.fewzen-avatar/cloud-queue',
   state = dir + '/state.json'
 mkdirSync(dir, { recursive: true })
 const { RUNPOD_API_KEY: key } = parseEnv(readFileSync('.env', 'utf8'))
@@ -28,11 +35,11 @@ const call = async (path, data) => {
   if (!res.ok) throw Error('Runpod returned ' + res.status + ' — check your console before retrying')
   return res.json()
 }
-const name = batch ? 'fewzen-queue-v1' : 'fewzen-matthew-live-1219'
+const name = voice ? 'fewzen-ming-live-v1' : 'fewzen-queue-v1'
 if (existsSync(state)) {
   const { id } = JSON.parse(readFileSync(state))
   const old = await call('pods/' + id)
-  if (batch && old?.status === 'EXITED' && old.name === name) {
+  if (old?.status === 'EXITED' && old.name === name) {
     const res = await fetch('https://api.runpod.io/v2/pods/' + id, {
       method: 'DELETE',
       headers: { Authorization: 'Bearer ' + key },
@@ -89,37 +96,36 @@ async function waitFor(cmd, timeout = 360000) {
 }
 try {
   if (!(pod.cost <= 0.89) || !pod.stopAt) throw Error('Unconfirmed price or time limit')
-  if (batch && !(Date.parse(pod.stopAt) <= Date.parse(stopAt)))
-    throw Error('RunPod did not confirm the requested queue deadline')
+  if (!(Date.parse(pod.stopAt) <= Date.parse(stopAt)))
+    throw Error('RunPod did not confirm the requested deadline')
   await waitFor('nvidia-smi >/dev/null && echo READY')
-  const setup = readFileSync('fewzen/runpod/setup.sh', 'utf8')
-  run(
-    'exec',
-    (batch ? 'touch /tmp/batch; ' : '') +
-      "cat >/tmp/setup <<'END'\n" +
-      setup +
-      '\nEND\nnohup bash /tmp/setup </dev/null >/tmp/setup.log 2>&1 &',
-  )
-  console.log('Installing models and transferring assets')
-  run('upload')
-  run('code')
-  if (batch) run('pro-trial')
-  if (batch && existsSync(dir + '/deepseek.env')) run('deepseek')
-  await waitFor("grep -q '^DONE' /tmp/setup.log && echo READY", 600000)
-  if (!batch) run('engine')
-  run('serve')
-  await waitFor(
-    batch
-      ? "grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && echo READY"
-      : "grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && grep -q 'Uvicorn running' /tmp/engine.log && echo READY",
-    240000,
-  )
-  if (batch) await waitFor('test -f /tmp/pro/ready && echo READY', 600000)
-  if (!batch && process.argv.includes('--fewzen')) run('mcp')
-  console.log('Open ' + dir + '/launch.html')
+  if (voice) {
+    run('install-voice')
+    await waitFor('test -f /tmp/voice/ready && echo READY', 480000)
+    console.log('Ming Tuned ready')
+  } else {
+    const setup = readFileSync('fewzen/runpod/setup.sh', 'utf8')
+    run(
+      'exec',
+      'touch /tmp/batch; ' +
+        "cat >/tmp/setup <<'END'\n" +
+        setup +
+        '\nEND\nnohup bash /tmp/setup </dev/null >/tmp/setup.log 2>&1 &',
+    )
+    console.log('Installing models and transferring assets')
+    run('upload')
+    run('code')
+    run('pro-trial')
+    if (existsSync(dir + '/deepseek.env')) run('deepseek')
+    await waitFor("grep -q '^DONE' /tmp/setup.log && echo READY", 600000)
+    run('serve')
+    await waitFor("grep -q 'Renderer ANGLE (NVIDIA' /tmp/front.log && echo READY", 240000)
+    await waitFor('test -f /tmp/pro/ready && echo READY', 600000)
+    console.log('Open ' + dir + '/launch.html')
+  }
 } catch (e) {
   console.error('Deployment failed. Cleaning up this trial.', e.message.slice(0, 150))
   run('terminate')
-  if (batch) rmSync(state, { force: true })
+  rmSync(state, { force: true })
   process.exitCode = 1
 }

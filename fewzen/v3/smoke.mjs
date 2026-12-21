@@ -1,9 +1,15 @@
-// No microphone or API usage. Check a second local peer's decoded video.
-import { fileURLToPath } from 'node:url'
+// Fake microphone and conversation peer. --runpod uses an existing voice GPU only.
+import { liveCloud } from './voice-cloud.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from '../three/node_modules/playwright-core/index.mjs'
 import { start } from '../three/server.mjs'
 import { routes } from './live.mjs'
+const gpu = process.argv.includes('--runpod')
+const cloud = gpu ? liveCloud() : { status: () => ({ status: 'offline' }) }
+if (gpu) {
+  await cloud.probe()
+  assert.equal(cloud.status().status, 'online')
+}
 const server = await start(
   0,
   null,
@@ -14,6 +20,7 @@ const server = await start(
     },
     async () => 'mock',
     async () => ({ names: [] }),
+    cloud,
   ),
 )
 let browser
@@ -30,15 +37,17 @@ try {
   })
   const page = await browser.newPage()
   const errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('pageerror', (e) => { errors.push(e.message); console.error(e.message) })
+  page.on('response', r => { if (r.status() >= 400) console.log(r.status(), new URL(r.url()).pathname.split('/').at(-1)) })
   await page.goto('http://127.0.0.1:' + server.address().port + '/live')
+  await page.check('#mcp')
   await page.waitForSelector('#approvalLevel:enabled')
   assert.ok(await page.locator('#start').isDisabled())
   assert.equal(await page.locator('#demo, #preview').count(), 0)
   const level = page.locator('#approvalLevel')
   assert.equal(await level.inputValue(), 'review')
   await level.selectOption('pa')
-  await page.selectOption('#model', 'realtime')
+  await page.selectOption('#model', gpu ? 'runpod' : 'local')
   await page.waitForSelector('#start:enabled')
   assert.equal(await level.inputValue(), 'pa')
   assert.equal(await page.getAttribute('#stage', 'aria-busy'), 'false')
@@ -47,27 +56,20 @@ try {
   page.on('request', (req) => {
     if (req.url().endsWith('/fewzen/connect')) selected = req.postDataJSON().level
   })
-  await page.route('**/fixture.wav', (route) =>
-    route.fulfill({
-      path: fileURLToPath(
-        new URL('../../.fewzen-avatar/three-test/queue-review/performance-v2/narration.wav', import.meta.url),
-      ),
-    }),
-  )
-  await page.route('**/live/realtime', async (route) => {
+  await page.route('**/live/matthew', async (route) => {
     const body = await page.evaluate(async (sdp) => {
       const remote = new RTCPeerConnection()
       window.remote = remote
-      const ctx = new AudioContext()
-      await ctx.resume()
-      const out = ctx.createMediaStreamDestination()
-      const tone = ctx.createBufferSource()
-      tone.buffer = await ctx.decodeAudioData(await (await fetch('/fixture.wav')).arrayBuffer())
-      tone.connect(out)
-      remote.addTrack(out.stream.getAudioTracks()[0], out.stream)
       remote.ondatachannel = ({ channel }) => {
-        channel.send(JSON.stringify({ type: 'session.created' }))
-        tone.start()
+        const send = e => channel.send(JSON.stringify(e))
+        window.interrupt = () => send({ type: 'input_audio_buffer.speech_started' })
+        window.reply = (id, delta) => {
+          send({ type: 'response.created', response: { id } })
+          send({ type: 'response.output_text.delta', response_id: id, delta })
+          send({ type: 'response.done', response: { id, status: 'completed' } })
+        }
+        send({ type: 'session.created' })
+        window.reply('first', 'I was thinking we could try it on Friday.')
       }
       await remote.setRemoteDescription({ type: 'offer', sdp })
       await remote.setLocalDescription()
@@ -123,7 +125,13 @@ try {
   const before = await page.evaluate(() => window.readStats())
   assert.equal(selected, 'pa')
   assert.ok(await level.isDisabled())
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 4000)))
+  await page.waitForTimeout(380)
+  await page.evaluate(() => window.interrupt())
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Listening'))
+  await page.evaluate(() => window.reply('second', 'What did you have in mind?'))
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Ming Tuned'))
+  assert.equal(await page.locator('#status').innerText(), 'Matthew · Ming Tuned')
+  await page.waitForTimeout(2100)
   await page.click('#stop')
   assert.equal(await level.inputValue(), 'review')
   assert.ok(await level.isEnabled())
@@ -138,6 +146,7 @@ try {
   assert.equal(after.height, 1080)
   assert.ok(fps > 0)
 } finally {
+  cloud.close?.()
   await browser?.close()
   server.close()
 }

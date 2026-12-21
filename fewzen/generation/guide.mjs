@@ -4,7 +4,7 @@ import { apiCapabilities as caps } from './video-policy.mjs'
 import { productionCapabilities } from './production.mjs'
 
 export const markdown = () => readFile(new URL('./AI-GUIDE.md', import.meta.url), 'utf8')
-export const guideVersion = '1.1.0'
+export const guideVersion = '1.2.0'
 const links = {
   index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/guide/openapi.json',
   capabilities: '/v1/capabilities', health: '/v1/health', queue: '/v1/queue', cloud: '/v1/cloud',
@@ -99,6 +99,17 @@ const topics = {
     options: productionCapabilities,
     examples: [example({ title: 'Opening card', timeline: [{ id: 'intro', duration: 3,
       visual: { type: 'title', template: 'clean-intro', headline: 'The weekly update' } }] }, ['video', 'bundle'], '/v1/productions')],
+  },
+  live: {
+    title: 'Have a live conversation with Matthew',
+    tips: [
+      'Use a bearer token. GET /v1/live/status reports conversation availability, busy state and the dedicated speech GPU.',
+      'Only with explicit approval for paid GPU time and transfer of the voice reference, POST /v1/live/enable with {"minutes":30}. Poll status until cloud.status is online. Never auto-renew.',
+      'POST /v1/live/sessions with {"worker":"local"} or {"worker":"runpod"}. A reservation does not start compute, a microphone or a call.',
+      'Open the returned joinUrl on the Studio Mac. Start conversation sends microphone audio to OpenAI and uses paid API time. RunPod receives reply text when selected. The avatar renders on the Mac.',
+      'GET /v1/live/sessions/{id} returns waiting, connected or ended. POST /v1/live/sessions/{id}/end with {} to disconnect.',
+      'GET /v1/live/sessions/{id}/transcript requires caller opt-in. Captions may include interrupted replies and expire 30 minutes after the call. Do not retry a 403.',
+    ],
   },
   queue: {
     title: 'Monitor jobs, enable RunPod and recover safely',

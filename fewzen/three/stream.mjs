@@ -17,13 +17,14 @@ export function speaker(local) {
     clearTimeout(expire)
     const old = worker
     worker = null
-    old?.kill()
+    if (old && !response && old.stdin.writable) old.stdin.end()
+    else old?.kill()
     if (response) finish('Speech stopped')
   }
-  function launch(warm = false) {
+  function launch() {
     const child = spawn(
-      join(local, 'lab/venv/bin/python'),
-      ['-u', fileURLToPath(new URL('./speech_stream.py', import.meta.url)), ...(warm ? ['--warm'] : [])],
+      join(local, 'matthew/ming/env/bin/python'),
+      ['-u', fileURLToPath(new URL('../v3/ming_live.py', import.meta.url))],
       {
         stdio: ['pipe', 'pipe', 'inherit'],
         env: { HOME: process.env.HOME, PATH: process.env.PATH, HF_HUB_OFFLINE: '1' },
@@ -33,7 +34,7 @@ export function speaker(local) {
     const lost = () => {
       if (worker === child) {
         worker = null
-        finish('Check the local Matthew environment')
+        finish('Check the local Ming Tuned installation')
       }
     }
     child.on('error', lost)
@@ -55,7 +56,7 @@ export function speaker(local) {
     close,
     warm() {
       if (response) return
-      if (!worker) launch(true)
+      if (!worker) launch()
       clearTimeout(expire)
       expire = setTimeout(close, 300000)
       expire.unref()

@@ -204,7 +204,8 @@
     <span id="state" role="status">Loading 3D model…</span>
   </header>
   <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px">
-    <label><input type="checkbox" id="retain" checked /> Save session on this Mac</label>
+    <label><input type="checkbox" id="retain" /> Save session on this Mac</label>
+    <label><input type="checkbox" id="share" /> Share transcript with this API session</label>
     <strong id="recordState" role="status" style="color: #ffb899"></strong>
     <a style="color: #d0fa9d; margin-left: auto" id="history" href="/history" target="_blank" rel="noopener"
       >Session history ↗</a
@@ -221,9 +222,8 @@
   <nav>
     <label for="model">Voice</label>
     <select aria-label="Voice and model" id="model">
-      <option value="session">Cedar · GPT-Live 1.2</option>
-      <option value="realtime">Cedar · GPT-Realtime 2.1</option>
-      <option value="matthew">Matthew · Local voice + GPT-Realtime</option>
+      <option value="local">Ming Tuned · This Mac</option>
+      <option value="runpod">Ming Tuned · RunPod</option>
     </select>
     <label for="approvalLevel">Session approval level</label>
     <select id="approvalLevel" disabled autocomplete="off" aria-describedby="approvalHelp">
@@ -231,10 +231,12 @@
       <option value="pa">PA · Routine actions</option>
       <option value="automatic">Hands-free · All actions</option>
     </select>
+    <button id="enableGPU" hidden>Enable RunPod · 30 min</button>
     <button id="start" disabled>Start conversation</button>
     <button id="mute" hidden>Mute mic</button>
     <button id="stop" hidden>End</button>
   </nav>
+  <p id="gpuState" role="status"></p>
   <p id="approvalHelp" role="status"></p>
   <div id="stage" aria-busy="true">
     <div id="loading">
@@ -262,8 +264,9 @@
   <footer><output id="status"></output><small id="fps">1920 × 1080</small></footer>
   <p>
     Starting a conversation sends microphone audio to OpenAI and uses paid API time. Matthew’s face renders on
-    this Mac. Cedar uses OpenAI speech. Matthew synthesises replies locally in your AI voice and can take
-    longer to respond.
+    this Mac. RunPod receives the reply text when selected. Local speech takes longer.
+    Transcript sharing sends captions to the session owner and expires 30 minutes after the call.
+    Get consent before enabling recording or transcription.
   </p>
   <script type="module" src="/call.mjs"></script>
 </html>

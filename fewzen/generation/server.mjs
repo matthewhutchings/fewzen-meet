@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { shots, catalogue, jpeg } from './scenes.mjs'
 import { spec, clientSpec } from './spec.mjs'
 import { guide, markdown } from './guide.mjs'
+import { liveRoute } from './live-routes.mjs'
 import { chat } from './chat.mjs'
 import { cloudManager } from './cloud.mjs'
 import { recordingCopy } from './routing.mjs'
@@ -238,7 +239,7 @@ export function subnet(address, prefix) {
   return clients
 }
 
-export async function start(home, port, address, cloud = null) {
+export async function start(home, port, address, cloud = null, livePort = null) {
   process.umask(0o077)
   await mkdir(join(home, 'assets'), { recursive: true })
   let clients
@@ -302,6 +303,21 @@ export async function start(home, port, address, cloud = null) {
         const page = guide(path.slice('/v1/guide/'.length) || undefined)
         check(page, 'Unknown guide topic. See /v1/guide for available topics.', 404)
         return send(page)
+      }
+      if (liveRoute(req.method, req.url)) {
+        check(localAddress === '127.0.0.1', 'Live access requires the authenticated gateway or this Mac', 403)
+        check(livePort, 'Live service disabled', 503)
+        if (post) check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
+        const payload = post ? await body(req, 16384) : undefined
+        try {
+          const reply = await fetch('http://127.0.0.1:' + livePort + path, {
+            method: req.method, body: payload, headers: { 'Content-Type': 'application/json' },
+            redirect: 'error', signal: AbortSignal.timeout(5000),
+          })
+          return send(await reply.json(), reply.status)
+        } catch {
+          return send({ error: 'Live service unavailable. Check live status before retrying.' }, 503)
+        }
       }
       if (read && path === '/v1/cloud') return send(cloud?.current() ?? { status: 'offline' })
       if (post && ['/v1/cloud/enable', '/v1/cloud/start', '/v1/cloud/stop'].includes(path)) {
@@ -469,7 +485,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (e.code !== 'ENOENT') throw e
       return ''
     }))
-  const service = await start(home, port, address.trim(), cloudManager())
+  const service = await start(home, port, address.trim(), cloudManager(), 8794)
   console.log('Fewzen generation studio · ' + service.url)
   if (service.lanUrl) console.log('LAN access without authentication · ' + service.lanUrl)
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close())

@@ -207,6 +207,27 @@ const enable = operation('post', 'cloud/enable', 'Start one paid RunPod session 
 enable.description = 'Requires approval for paid compute. Setup counts towards the limit. Stops after five idle minutes. Poll GET /v1/cloud for online status.'
 enable.responses[409] = { description: 'GPU already allocated or changing state. The deadline is unchanged.' }
 enable.responses[422] = { description: 'Send only {"minutes":30}.' }
+const liveSession = object({
+  id: text, status: enumeration(['waiting', 'connected', 'ended']), worker: enumeration(['local', 'runpod']),
+  voice: enumeration(['ming-tuned']), transcript: flag, stopAt: timestamp,
+})
+function liveOperation(method, path, summary, code, schema, response) {
+  const op = operation(method, 'live/' + path, summary, code, schema)
+  op.parameters = op.parameters.filter(p => p.in !== 'header')
+  op.responses[code].content = jsonContent(response)
+}
+liveOperation('get', 'status', 'Check live conversation and speech GPU availability', 200, null,
+  object({ enabled: flag, busy: flag, voice: text, cloud: cloudRef }))
+liveOperation('post', 'enable', 'Start a separate paid 30-minute Ming GPU and send the approved voice reference', 202,
+  { ...object({ minutes: { type: 'integer', enum: [30] } }), required: ['minutes'], additionalProperties: false }, cloudRef)
+liveOperation('post', 'sessions', 'Reserve a conversation for the caller to join on the Studio Mac', 201,
+  { ...object({ worker: enumeration(['local', 'runpod']) }), required: ['worker'], additionalProperties: false },
+  object({ ...liveSession.properties, joinUrl: text }))
+liveOperation('get', 'sessions/{id}', 'Check a conversation', 200, null, liveSession)
+liveOperation('post', 'sessions/{id}/end', 'Disconnect a conversation', 200,
+  { ...object({}), additionalProperties: false }, liveSession)
+liveOperation('get', 'sessions/{id}/transcript', 'Read opt-in captions until 30 minutes after the call', 200, null,
+  object({ ...liveSession.properties, captions: { type: 'array', items: object({ speaker: text, text, at: timestamp }) } }))
 operation('get', 'media', 'List uploaded production media')
 operation('get', 'media/{id}', 'Read uploaded media metadata')
 operation('get', 'media/{id}/content', 'Download uploaded media')
@@ -288,6 +309,7 @@ for (const [url, methods] of Object.entries(paths)) {
     const path = url.slice(4)
     const response = operation.responses[200] ?? operation.responses[201] ?? operation.responses[202]
     let schema
+    if (path.startsWith('live/')) continue
     if (path === 'health') schema = object({ ready: flag, running: flag })
     else if (path === 'cloud' || path.startsWith('cloud/')) schema = cloudRef
     else if (path === 'queue' || (path === 'generations' && method === 'get'))
@@ -320,7 +342,7 @@ export const spec = {
   openapi: '3.0.3',
   info: {
     title: 'Fewzen Generation',
-    version: '1.3.0',
+    version: '1.4.0',
     description: 'Start with GET /v1/guide for workflows and examples. GET /llms.txt contains the full manual.',
   },
   components: {
@@ -549,7 +571,9 @@ export const clientSpec = {
   },
   paths: {
     ...Object.fromEntries(Object.entries(paths).filter(([path]) =>
-      !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/'))),
+      !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/')).map(([path, ops]) =>
+      [path, path.startsWith('/v1/live/') ? Object.fromEntries(Object.entries(ops).map(([method, op]) =>
+        [method, { ...op, security: [{ bearerAuth: [] }] }])) : ops])),
     '/v1/cloud/enable': { post: { ...enable, security: [{ bearerAuth: [] }] } },
   },
 }

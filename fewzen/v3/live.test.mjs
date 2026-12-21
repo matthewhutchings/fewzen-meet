@@ -24,36 +24,33 @@ test('Only same-origin audio SDP is accepted', async (t) => {
   const post = await serve(t, async () => {
     calls++
   })
-  assert.equal((await post('/live/session', offer, 'https://example.org')).status, 403)
-  assert.equal((await post('/live/session', offer + 'm=video 9\r\n')).status, 400)
-  assert.equal((await post('/live/session', 'x'.repeat(65537))).status, 413)
+  assert.equal((await post('/live/matthew', offer, 'https://example.org')).status, 403)
+  assert.equal((await post('/live/matthew', offer + 'm=video 9\r\n')).status, 400)
+  assert.equal((await post('/live/matthew', 'x'.repeat(65537))).status, 413)
   assert.equal(calls, 0)
 })
-test('Both providers return only the SDP answer', async (t) => {
+test('Matthew negotiates interruptible text only and rejects legacy voices', async (t) => {
   const requests = []
   const post = await serve(t, async (url, opts) => {
-    requests.push([url, opts])
-    return url.endsWith('/sessions')
-      ? Response.json({ session: { id: 'private' }, transport: { sdp: 'v=0\r\n' } })
-      : new Response('v=0\r\n')
+    requests.push({ url, ...opts })
+    return new Response('v=0\r\n')
   })
-  for (const path of ['/live/session', '/live/realtime', '/live/matthew'])
-    assert.equal(await (await post(path)).text(), 'v=0\r\n')
-  assert.equal(JSON.parse(requests[0][1].body).transport.sdp, offer)
-  assert.equal(requests[1][1].body.get('sdp'), offer)
-  assert.equal(JSON.parse(requests[0][1].body).session.audio.output.voice, 'cedar')
-  assert.equal(JSON.parse(requests[1][1].body.get('session')).audio.output.voice, 'cedar')
-  const local = JSON.parse(requests[2][1].body.get('session'))
+  for (const path of ['/live/session', '/live/realtime']) assert.equal((await post(path)).status, 410)
+  assert.equal(await (await post('/live/matthew')).text(), 'v=0\r\n')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].body.get('sdp'), offer)
+  const local = JSON.parse(requests[0].body.get('session'))
+  assert.equal(local.audio.input.transcription, undefined)
   assert.deepEqual(local.output_modalities, ['text'])
   assert.equal(local.audio.output, undefined)
   assert.equal(local.audio.input.turn_detection.interrupt_response, true)
-  assert.equal(requests[0][1].headers.Authorization, 'Bearer test-secret')
+  assert.equal(requests[0].headers.Authorization, 'Bearer test-secret')
 })
 test('Billing errors are reported without provider messages or keys', async (t) => {
   const post = await serve(t, async () =>
     Response.json({ error: { code: 'billing_not_active', message: 'test-secret' } }, { status: 429 }),
   )
-  const r = await post('/live/session')
+  const r = await post('/live/matthew')
   const message = await r.text()
   assert.match(message, /billing_not_active/)
   assert.doesNotMatch(message, /test-secret/)
@@ -138,15 +135,13 @@ test('A connected call receives discovery tools and a closed connection cannot b
   const { id, names } = await (await post('/fewzen/connect', '{}')).json()
   assert.deepEqual(names, ['list_workspaces'])
   const headers = { 'Content-Type': 'application/sdp', 'X-Fewzen-Session': id }
-  for (const path of ['/live/session', '/live/matthew'])
-    assert.equal((await post(path, offer, headers)).status, 200)
-  assert.equal(sessions[0].delegation.responses.tools[0].name, 'fewzen_find')
-  assert.equal(sessions[1].tools[1].name, 'fewzen_run')
-  for (const config of [sessions[0].delegation.responses, sessions[1]])
-    assert.ok(config.tools.some((t) => t.name === 'fewzen_project_email'))
+  assert.equal((await post('/live/matthew', offer, headers)).status, 200)
+  assert.equal(sessions[0].tools[0].name, 'fewzen_find')
+  assert.equal(sessions[0].tools[1].name, 'fewzen_run')
+  assert.ok(sessions[0].tools.some((t) => t.name === 'fewzen_project_email'))
   assert.doesNotMatch(JSON.stringify(sessions), /mcp-secret/)
   await post('/fewzen/close', JSON.stringify({ id }))
-  assert.equal((await post('/live/session', offer, headers)).status, 403)
+  assert.equal((await post('/live/matthew', offer, headers)).status, 403)
 })
 
 test('project email checks match companies, titles and aliases and avoid ambiguous or unsafe reads', async () => {
@@ -287,15 +282,15 @@ test('approvals are fixed at connection time and scoped to that connection', asy
     'send_project_email',
     'delete_task',
   ])
-  for (const path of ['matthew', 'session']) {
-    const r = await fetch(origin + '/live/' + path, {
+  {
+    const r = await fetch(origin + '/live/matthew', {
       method: 'POST',
       headers: { origin, 'Content-Type': 'application/sdp', 'X-Fewzen-Session': pa.id },
       body: offer,
     })
     assert.equal(r.status, 200)
   }
-  for (const config of [...sessions, sessions[1].delegation.responses])
+  for (const config of sessions)
     assert.match(config.instructions, /automatically allows saving activity notes/)
   await post('close', { id: automatic.id })
   assert.equal((await post('invoke', { id: automatic.id })).status, 403)
