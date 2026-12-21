@@ -327,8 +327,13 @@ export async function start(home, port, address, cloud = null, livePort = null) 
         const data = await json(req)
         if (path === '/v1/cloud/enable') {
           check(req.url === path, 'Query parameters are not supported')
-          keys(data, ['minutes'])
+          keys(data, ['minutes', 'dryRun'])
           check(data.minutes === 30, 'Send {"minutes":30} to enable one paid RunPod session')
+          // A misspelled or non-boolean test flag must never fall through to billing.
+          if (Object.hasOwn(data, 'dryRun')) {
+            check(data.dryRun === true, 'Use dryRun: true to check access without starting RunPod')
+            return send({ dryRun: true, minutes: 30, status: cloud.current().status })
+          }
           return send(cloud.start(0.5, false), 202)
         }
         keys(data, path.endsWith('/start') ? ['hours', 'keepWarm'] : [])

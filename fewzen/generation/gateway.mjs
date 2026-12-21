@@ -36,13 +36,25 @@ export function gateway({ hostname, username, password, token }, port = 8791) {
       return reject(401, 'Authentication required')
     }
     const { method } = req
-    if (method === 'POST' && browser && h.origin !== 'https://' + hostname)
-      return reject(403, 'Use the dashboard or bearer authentication')
     // Only forward canonical origin-form paths. Never pass an alternate authority,
     // encoded separators or dot segments through to the loopback HTTP parser.
     const path = req.url.split('?')[0]
     if (!/^\/[\w./-]*$/.test(path) || path.includes('//') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path))
       return reject(400, 'Invalid path')
+    if (path === '/v1/cloud/start')
+      return reject(403, 'Use POST /v1/cloud/enable with a Studio bearer token for a 30-minute session')
+    if (path === '/v1/cloud/enable' || path === '/v1/live/enable') {
+      if (browser) return reject(403, 'Paid activation requires a Studio bearer token. Dashboard login cannot activate a GPU.')
+      if (method !== 'POST') {
+        res.setHeader('Allow', 'POST')
+        return reject(405, 'Use POST with a JSON body to request activation')
+      }
+      if (req.url !== path) return reject(403, 'Send minutes in the JSON body without query parameters')
+    }
+    if (path === '/v1/cloud/enable/' || path === '/v1/live/enable/')
+      return reject(400, 'Use POST ' + path.slice(0, -1) + ' without a trailing slash')
+    if (method === 'POST' && browser && h.origin !== 'https://' + hostname)
+      return reject(403, 'Use the dashboard or bearer authentication')
     // Only bearer clients may request paid compute. Never forward the Mac's
     // configurable start/stop routes or silently discard options in a query.
     const enable = !browser && req.url === '/v1/cloud/enable'
@@ -53,7 +65,9 @@ export function gateway({ hostname, username, password, token }, port = 8791) {
     const headers = {}
     for (const key of ['content-type', 'content-length', 'range', 'x-file-name', 'idempotency-key'])
       if (h[key] !== undefined) headers[key] = h[key]
-    const upstream = request({ host: '127.0.0.1', port, path, method, headers }, reply => {
+    // API discovery at the public origin must describe client routes only.
+    const upstreamPath = path === '/v1/openapi.json' ? '/v1/guide/openapi.json' : path
+    const upstream = request({ host: '127.0.0.1', port, path: upstreamPath, method, headers }, reply => {
       for (const key of ['content-type', 'content-length', 'accept-ranges', 'content-range',
         'content-disposition', 'content-security-policy', 'referrer-policy'])
         if (reply.headers[key] !== undefined) res.setHeader(key, reply.headers[key])

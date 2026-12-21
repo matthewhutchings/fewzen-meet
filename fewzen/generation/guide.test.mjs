@@ -38,10 +38,15 @@ test('guide discovery is read-only and the workflow examples are accepted by Stu
   assert.ok(manual.includes('POST ' + runpod.endpoint))
   const enable = paths[runpod.endpoint].post
   assert.deepEqual(enable.security, [{ bearerAuth: [] }])
-  assert.deepEqual(enable.requestBody.content['application/json'].schema, {
-    type: 'object', properties: { minutes: { type: 'integer', enum: [30] } },
-    required: ['minutes'], additionalProperties: false,
-  })
+  const schema = enable.requestBody.content['application/json'].schema
+  assert.equal(schema.type, 'object')
+  assert.deepEqual(schema.required, ['minutes'])
+  assert.equal(schema.additionalProperties, false)
+  assert.deepEqual(schema.properties.minutes, { type: 'integer', enum: [30] })
+  assert.deepEqual(schema.properties.dryRun.enum, [true])
+  assert.deepEqual(runpod.accessCheck.body, { minutes: 30, dryRun: true })
+  assert.ok(enable.responses[200].content['application/json'].schema.properties.dryRun)
+  assert.equal(enable.responses[202].content['application/json'].schema.$ref, '#/components/schemas/GPU')
   assert.deepEqual(runpod.body, { minutes: 30 })
   assert.equal((await fetch(service.url + runpod.endpoint, {
     method: runpod.method, headers: { 'Content-Type': runpod.contentType }, body: JSON.stringify(runpod.body),

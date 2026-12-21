@@ -1140,7 +1140,7 @@
             ? 'Reserved for the full session, including idle time.'
             : mac
               ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
-              : 'Start the GPU on the Mac. Cloud jobs wait while offline.')
+              : 'Start the GPU on the Mac or use POST /v1/cloud/enable with a Studio bearer token. Cloud jobs wait while offline.')
       $('gpuControls').hidden = !mac
       $('hours').hidden = $('startGPU').hidden = allocated || ['starting', 'stopping'].includes(gpu.status)
       $('stopGPU').hidden = !allocated || ['starting', 'stopping'].includes(gpu.status)

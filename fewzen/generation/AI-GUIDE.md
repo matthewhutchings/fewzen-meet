@@ -229,6 +229,10 @@ Hybrid jobs pass through `voice`, `gpu` and `compose`. They can return to `queue
 
 Check `GET /v1/cloud` first. Keep the original job ID if the renderer is starting or busy. Submitting a job never starts a paid session.
 
+To check access **without spending money**, send `POST /v1/cloud/enable` with `{"minutes":30,"dryRun":true}`, the Studio bearer token and JSON content type. HTTP 200 with `dryRun: true` confirms the gateway accepted your credentials and Studio validated the request. This does not reserve a GPU or check provider capacity.
+
+Use the exact path with no trailing slash or query string. HTTP 401 means authentication failed. For HTTP 403 check that you are using a server-side HTTP client with the Studio bearer token. Dashboard login cannot enable paid compute. HTTP 405 means the method must be POST.
+
 Only when the status is `offline` or `expired` and you have approval for a **paid session**, send the following request once. Pending cloud jobs can begin as soon as the GPU is ready.
 
 ```http

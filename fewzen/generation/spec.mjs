@@ -200,13 +200,19 @@ topicGuide.responses[200].content = jsonContent(object({
 }))
 operation('get', 'cloud', 'Read RunPod queue worker availability')
 const enable = operation('post', 'cloud/enable', 'Start one paid RunPod session for up to 30 minutes', 202, {
-  ...object({ minutes: { type: 'integer', enum: [30] } }),
+  ...object({
+    minutes: { type: 'integer', enum: [30] },
+    dryRun: { type: 'boolean', enum: [true], description: 'Check access without starting a GPU. Omit only for an approved paid launch.' },
+  }),
   required: ['minutes'],
   additionalProperties: false,
 })
-enable.description = 'Requires approval for paid compute. Setup counts towards the limit. Stops after five idle minutes. Poll GET /v1/cloud for online status.'
+enable.description = 'Use a Studio bearer token. Include dryRun: true to check access for free. Omit it only with approval for paid compute. Setup counts towards the limit. Stops after five idle minutes. Poll GET /v1/cloud for online status.'
+enable.responses[200] = { description: 'Access check only. No GPU was started or reserved.',
+  content: jsonContent(object({ dryRun: flag, minutes: { type: 'integer', enum: [30] }, status: text })) }
+enable.responses[403] = { description: 'Use a Studio bearer token for public activation.' }
 enable.responses[409] = { description: 'GPU already allocated or changing state. The deadline is unchanged.' }
-enable.responses[422] = { description: 'Send only {"minutes":30}.' }
+enable.responses[422] = { description: 'Expected minutes: 30 and optionally dryRun: true.' }
 const liveSession = object({
   id: text, status: enumeration(['waiting', 'connected', 'ended']), worker: enumeration(['local', 'runpod']),
   voice: enumeration(['ming-tuned']), transcript: flag, stopAt: timestamp,
@@ -307,7 +313,7 @@ operation('post', 'assets', 'Upload a room image', 201).requestBody = {
 for (const [url, methods] of Object.entries(paths)) {
   for (const [method, operation] of Object.entries(methods)) {
     const path = url.slice(4)
-    const response = operation.responses[200] ?? operation.responses[201] ?? operation.responses[202]
+    const response = operation.responses[202] ?? operation.responses[201] ?? operation.responses[200]
     let schema
     if (path.startsWith('live/')) continue
     if (path === 'health') schema = object({ ready: flag, running: flag })
@@ -342,7 +348,7 @@ export const spec = {
   openapi: '3.0.3',
   info: {
     title: 'Fewzen Generation',
-    version: '1.4.0',
+    version: '1.5.0',
     description: 'Start with GET /v1/guide for workflows and examples. GET /llms.txt contains the full manual.',
   },
   components: {
@@ -565,6 +571,7 @@ export const spec = {
 // Keep platform controls in the complete operator schema only.
 export const clientSpec = {
   ...spec,
+  security: [{ bearerAuth: [] }],
   components: {
     ...spec.components,
     securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } },
