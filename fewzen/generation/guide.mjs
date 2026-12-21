@@ -2,9 +2,10 @@
 import { readFile } from 'node:fs/promises'
 import { apiCapabilities as caps } from './video-policy.mjs'
 import { productionCapabilities } from './production.mjs'
+import { meetModes, meetCameras } from './meet-routes.mjs'
 
 export const markdown = () => readFile(new URL('./AI-GUIDE.md', import.meta.url), 'utf8')
-export const guideVersion = '1.3.0'
+export const guideVersion = '1.4.0'
 const links = {
   index: '/v1/guide', manual: '/v1/guide.md', openapi: '/v1/guide/openapi.json',
   capabilities: '/v1/capabilities', health: '/v1/health', queue: '/v1/queue', cloud: '/v1/cloud',
@@ -100,6 +101,25 @@ const topics = {
     examples: [example({ title: 'Opening card', timeline: [{ id: 'intro', duration: 3,
       visual: { type: 'title', template: 'clean-intro', headline: 'The weekly update' } }] }, ['video', 'bundle'], '/v1/productions')],
   },
+  meet: {
+    title: 'Join and control a Google Meet call',
+    options: { modes: meetModes, cameras: meetCameras, voice: 'ming-tuned', worker: 'local' },
+    tips: [
+      'Use a bearer token. GET /v1/meet/status checks availability. One call can run at a time. A Terminal call reports busy without an activeId.',
+      'Only join with permission to attend as AI, record, transcribe and share with the specified workspace. There is no automatic announcement.',
+      'POST /v1/meet/sessions with JSON. Try dryRun first to check format and occupancy without connecting. It does not verify admission or workspace access.',
+      'For a real call remove dryRun, set consent to true and send a fresh Idempotency-Key. Retry only with the same key and unchanged body. Save the returned path.',
+      'Silent is the default and locks speech off. Manual speaks only on say. Wake also answers when addressed as Fewzen. Both speaking modes use local Ming Tuned.',
+      'Optional workspace selects an exact company or workspace ID and creates a private draft on admission. Omit workspace and title for local-only transcription. Audio and video stay local unless downloaded.',
+      'Poll the session path every 3–5 seconds until connected, ended or failed. Check recording, sendingVideo, heardAudio, entries, savedEntries and draft. Captions can supply text when audio is silent.',
+      'Check savedCharacters and lastSavedAt when the same speaker keeps talking. Corrections can update text without a new entry. lastTranscriptAt and lastSavedAt are Unix milliseconds. Keep the Meet tab visible for live captions.',
+      'Append an action to the session path. Send a new Idempotency-Key for each say. Wait for speech to return to idle. HTTP 202 means accepted. Never repeat speech on a timeout with a fresh key.',
+      'POST /end with {} to leave and finish saving. GET /transcript for lines and use the returned files paths for audio and video. Access lasts 30 minutes after close or until the service restarts.',
+    ],
+    join: { method: 'POST', endpoint: '/v1/meet/sessions',
+      body: { url: 'https://meet.google.com/abc-defg-hij', mode: 'silent', camera: 'business', dryRun: true } },
+    actions: { nod: {}, camera: { camera: 'studio' }, mode: { mode: 'manual' }, say: { text: 'Thanks for joining.' }, end: {} },
+  },
   live: {
     title: 'Have a live conversation with Matthew',
     tips: [
@@ -121,7 +141,7 @@ const topics = {
     runpod: {
       permission: 'Only with approval for a paid session and when GET /v1/cloud reports offline or expired. Queued jobs may start immediately once online.',
       method: 'POST', endpoint: '/v1/cloud/enable', auth: 'Bearer', contentType: 'application/json', body: { minutes: 30 },
-      accessCheck: { body: { minutes: 30, dryRun: true }, expected: 'HTTP 200 checks the gateway and request format without renting a GPU.' },
+      accessCheck: { body: { minutes: 30, dryRun: true }, expected: 'HTTP 200 confirms access. Check capacity.available and capacity.detail for current secure RTX 4090 stock within the rate limit. No GPU is reserved.' },
       troubleshooting: 'Use the Studio bearer token from a server-side HTTP client. Dashboard login cannot enable a GPU. Use the exact POST path, without a query or trailing slash.',
       limit: 'Up to 30 minutes including setup. Shuts down after five idle minutes. No automatic renewal.',
       poll: 'GET /v1/cloud after 202, 409 or a timeout. Wait for online. stopAt is Unix time in milliseconds. Do not repeat the launch automatically.',

@@ -87,6 +87,60 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
+test('listen-only creates a private draft on admission, ignores speech commands and syncs one record',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'fewzen-listen-'))
+ t.after(()=>rmSync(root,{recursive:true,force:true}))
+ writeFileSync(join(root,'docker'),`#!/usr/bin/env node
+ if(process.env.FEWZEN_MCP_KEY||!process.argv.includes('--listen-only'))process.exit(4)
+ const emit=(event,extra={})=>console.log(JSON.stringify({event,...extra}))
+ require('node:readline').createInterface({input:process.stdin}).on('line',s=>{
+   if(JSON.parse(s).type==='leave')process.exit(0)
+   process.exit(5)
+ })
+ emit('ready')
+ emit('user.message',{text:'summarize_auto_2 Summarize captions close Close',speaker:'Meet captions',start:0})
+ emit('user.message',{text:'Fewzen, what is next?',speaker:'Meeting',start:1})
+ `,{mode:0o700})
+ const shim=join(root,'mock.mjs')
+ writeFileSync(shim,`import {appendFileSync} from 'node:fs'
+ import {registerHooks} from 'node:module'
+ registerHooks({load(url,ctx,next){
+   if(url.endsWith('/fewzen/bridge.mjs'))return {format:'module',shortCircuit:true,source:'export async function checkChromePort(){}; export function bridge(){throw Error("Unexpected join")}'}
+   return next(url,ctx)
+ }})
+ let version=4
+ globalThis.fetch=async(url,opts)=>{
+   const {id,params:p}=JSON.parse(opts.body)
+   let data={workspaces:[{role:'staff',company:'Demo',id:'w',name:'Demo project'}],version}
+   if(p.name==='save_meeting'){
+     if(p.arguments.expectedVersion!==version||p.arguments.workspaceId!=='w')throw Error('Wrong destination')
+     appendFileSync(process.env.HOME+'/events',JSON.stringify(p.arguments.data)+'\\n')
+     data={version:++version}
+   }
+   return Response.json({id,result:{protocolVersion:'2025-06-18',structuredContent:data}})
+ }`)
+ const child=spawn(process.execPath,['--import',shim,'fewzen/local.mjs','--chrome','--listen-only'],{
+  env:{HOME:root,PATH:root+':'+process.env.PATH,FEWZEN_MCP_KEY:'fake',FEWZEN_CAMERA:'orb',
+   FEWZEN_MEET_WORKSPACE:'Demo',FEWZEN_MEET_TITLE:'Demo call',FEWZEN_MEET_URL:'meet.google.com/abc-defg-hij'},
+  timeout:14000,killSignal:'SIGKILL'})
+ let log=''
+ child.stdout.on('data',b=>{
+  log+=b
+  if(b.includes('Private draft:'))child.stdin.write('speech on\nsay test\n')
+  if(b.includes('Fewzen saved'))child.stdin.write('leave\n')
+ })
+ child.stderr.on('data',b=>log+=b)
+ const [code]=await once(child,'close')
+ assert.equal(code,0,log)
+ const [initial,live,final]=readFileSync(join(root,'events'),'utf8').trim().split('\n').map(JSON.parse)
+ assert.equal(initial.title,'Demo call')
+ assert.equal(initial.transcript,undefined)
+ assert.equal(live.transcript,'[+1.000s] Meeting: Fewzen, what is next?')
+ assert.equal(initial.id,live.id)
+ assert.equal(live.id,final.id)
+ assert.match(final.summary,/Session closed/)
+})
+
 test('simulated meeting joins silently, answers a question, saves live and closes',async t=>{
  const root=mkdtempSync(join(tmpdir(),'fewzen-demo-'))
  t.after(()=>rmSync(root,{recursive:true,force:true}))
@@ -151,6 +205,21 @@ test('Chrome uses only an unambiguous fewzen.com profile',()=>{
   assert.throws(()=>profileDirectory({Default:{name:'fewzen.com'},'Profile 3':{name:'fewzen.com'}}))
 })
 
+test('Meet caption controls alone never trigger a transcript or nod',()=>{
+  const events=[]
+  let text='summarize_auto_2\nSummarize captions\nclose\nClose'
+  const context=vm.createContext({document:{querySelector:()=>({innerText:text})}})
+  vm.runInContext(readFileSync('fewzen/extension/captions.js','utf8'),context)
+  const captions=context.fewzenCaptions((type,s)=>{if(type==='caption')events.push(s)},()=>null)
+  captions.poll(100,false)
+  captions.poll(1100,false)
+  assert.deepEqual(events,[])
+  text+='\nSpeaker\nGood morning.'
+  captions.poll(1300,false)
+  captions.poll(2300,false)
+  assert.deepEqual(events,['Speaker Good morning.'])
+})
+
 test('silent audio uses stable captions once and ignores bot speech',()=>{
   const events=[]
   let text='Matthew Hutchings\nFuse and what is 2 + 2?'
@@ -167,4 +236,69 @@ test('silent audio uses stable captions once and ignores bot speech',()=>{
   captions.poll(3300,false)
   captions.poll(4500,false)
   assert.equal(events.length,1)
+})
+
+function captionHarness(){
+ const s=session('demo',4)
+ let text='',index=0
+ const ctx=vm.createContext({document:{querySelectorAll:()=>[{innerText:''},{innerText:text}]}})
+ vm.runInContext(readFileSync('fewzen/extension/captions.js','utf8'),ctx)
+ const captions=ctx.fewzenCaptions((kind,payload)=>{
+  if(kind==='diagnostic')return
+  const {before,after}=kind==='captionEdit'?payload:{after:payload}
+  assert.ok(after.length<=1500)
+  ingest(s,{event:'user.message',speaker:'Meet captions',timestamp:'+'+(++index)+'s',text:after,replace:before})
+ },()=>null)
+ return {s,poll(value,now,ignore=false){text=value;captions.poll(now,ignore)},flush:captions.flush,
+   content:()=>s.lines.map(l=>l.split('Meet captions: ')[1]).join(' ')}
+}
+test('continuous Meet captions reach the draft without silence and include the last words on stop',()=>{
+ const h=captionHarness()
+ const words=['Alex','Hello','this','is','a','long','continuous','sentence','without','a','pause']
+ for(let i=0;i<words.length;i++)h.poll(words.slice(0,i+1).join(' '),i*400)
+ assert.ok(h.s.lines.length>0)
+ h.flush()
+ assert.equal(h.content(),words.join(' '))
+})
+test('revisions in a moving caption window change the last words in place and sync even with equal line counts',async()=>{
+ const h=captionHarness()
+ const writes=[]
+ const api={call:async(_,a)=>{writes.push(a.data);return {version:a.expectedVersion+1}}}
+ const intro='Alex joined the call. '
+ const repeated='Jamie We will review the design at the meeting on '
+ h.poll(intro+repeated+'Thursday',0)
+ h.poll(intro+repeated+'Thursday',1000)
+ await flush(h.s,api,()=>{})
+ h.poll(repeated+'Friday.',2000)
+ h.poll(repeated+'Friday.',3000)
+ await flush(h.s,api,()=>{})
+ assert.equal(h.content(),intro+repeated+'Friday.')
+ assert.equal(writes.length,2)
+ assert.match(writes[1].transcript,/Friday\.$/)
+ assert.doesNotMatch(writes[1].transcript,/Thursday/)
+ h.poll(repeated+'Friday. Jamie Thank you',4000)
+ h.flush()
+ assert.equal(h.content(),intro+repeated+'Friday. Jamie Thank you')
+})
+test('long caption catch-up preserves the beginning and does not repeat the last 1500 characters',()=>{
+ const h=captionHarness()
+ const long=Array.from({length:800},(_,i)=>'turn'+i).join(' ')
+ h.poll(long,0);h.flush()
+ assert.equal(h.content(),long)
+ const next=long.slice(250)+' corrected'
+ h.poll(next,2000);h.flush()
+ assert.equal(h.content(),long+' corrected')
+ const old=session('demo',4)
+ const post=(text,n)=>ingest(old,{event:'user.message',speaker:'Meet captions',text,timestamp:'+'+n})
+ post(long.slice(-1500),1)
+ post((long+' extras').slice(-1500),2)
+ post('?',3)
+ assert.equal(old.lines.length,1)
+ assert.equal(old.lines[0].split('Meet captions: ')[1],long.slice(-1500)+' extras?')
+})
+test('caption edits cannot replace unrelated microphone or assistant entries',()=>{
+ const s=start()
+ const first=s.lines[0]
+ ingest(s,{event:'user.message',speaker:'Meet captions',replace:sample.text,text:'Corrected'})
+ assert.equal(s.lines[0],first)
 })

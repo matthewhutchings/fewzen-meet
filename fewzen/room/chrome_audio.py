@@ -7,7 +7,6 @@ import time
 
 import numpy as np
 from joinly.services.stt.whisper import WhisperSTT
-from joinly.services.tts.kokoro import KokoroTTS
 from joinly.settings import Settings, set_settings
 
 
@@ -16,8 +15,8 @@ def emit(event, **data):
 
 
 async def main():
-    set_settings(Settings(name="Fewzen AI", language="en", stt="whisper", tts="kokoro"))
-    async with WhisperSTT() as stt, KokoroTTS() as tts:
+    set_settings(Settings(name="Fewzen AI", language="en", stt="whisper"))
+    async with WhisperSTT() as stt:
         emit("loaded")
         started = None
         pending = None
@@ -49,7 +48,7 @@ async def main():
             if started is None:
                 continue
             if kind == "caption" and not pending:
-                emit("user.message", text=cmd["text"], speaker="Meet captions",
+                emit("user.message", text=cmd["text"], speaker="Meet captions", replace=cmd.get("audio"),
                      start=time.monotonic()-started)
             elif kind == "pcm":
                 data = base64.b64decode(cmd["audio"], validate=True)
@@ -63,11 +62,9 @@ async def main():
                 buf.extend(data)
                 if silent >= 32000 or len(buf) >= 768000:
                     await transcribe()
-            elif kind == "say":
-                pending = cmd["text"][:600]
-                async for audio in tts.stream(pending):
-                    emit("audio", audio=base64.b64encode(audio).decode())
-                emit("audioEnd")
+            elif kind == "playback" and "--listen-only" not in sys.argv:
+                # The Mac sends Ming audio directly to the virtual microphone.
+                pending = cmd["text"]
             elif kind == "played" and pending:
                 emit("voice.text", text=pending, start=time.monotonic()-started)
                 pending = None

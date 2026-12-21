@@ -1,5 +1,6 @@
 import { apiCapabilities as c } from './video-policy.mjs'
 import { topicNames } from './guide.mjs'
+import { meetModes, meetCameras } from './meet-routes.mjs'
 
 const text = { type: 'string' }
 const enumeration = (values) => ({ type: 'string', enum: values })
@@ -202,14 +203,17 @@ operation('get', 'cloud', 'Read RunPod queue worker availability')
 const enable = operation('post', 'cloud/enable', 'Start one paid RunPod session for up to 30 minutes', 202, {
   ...object({
     minutes: { type: 'integer', enum: [30] },
-    dryRun: { type: 'boolean', enum: [true], description: 'Check access without starting a GPU. Omit only for an approved paid launch.' },
+    dryRun: { type: 'boolean', enum: [true], description: 'Check access and current secure RTX 4090 availability without starting a GPU. Omit only for an approved paid launch.' },
   }),
   required: ['minutes'],
   additionalProperties: false,
 })
 enable.description = 'Use a Studio bearer token. Include dryRun: true to check access for free. Omit it only with approval for paid compute. Setup counts towards the limit. Stops after five idle minutes. Poll GET /v1/cloud for online status.'
-enable.responses[200] = { description: 'Access check only. No GPU was started or reserved.',
-  content: jsonContent(object({ dryRun: flag, minutes: { type: 'integer', enum: [30] }, status: text })) }
+enable.responses[200] = { description: 'Access and capacity check. Inspect capacity.available and capacity.detail. No GPU was started or reserved.',
+  content: jsonContent(object({
+    dryRun: flag, minutes: { type: 'integer', enum: [30] }, status: text,
+    capacity: object({ available: flag, detail: text, rate: number, dataCenterIds: { type: 'array', items: text } }),
+  })) }
 enable.responses[403] = { description: 'Use a Studio bearer token for public activation.' }
 enable.responses[409] = { description: 'GPU already allocated or changing state. The deadline is unchanged.' }
 enable.responses[422] = { description: 'Expected minutes: 30 and optionally dryRun: true.' }
@@ -234,6 +238,49 @@ liveOperation('post', 'sessions/{id}/end', 'Disconnect a conversation', 200,
   { ...object({}), additionalProperties: false }, liveSession)
 liveOperation('get', 'sessions/{id}/transcript', 'Read opt-in captions until 30 minutes after the call', 200, null,
   object({ ...liveSession.properties, captions: { type: 'array', items: object({ speaker: text, text, at: timestamp }) } }))
+const meetMode = enumeration(meetModes), meetCamera = enumeration(meetCameras)
+const meetSession = object({
+  id: text, path: text, mode: meetMode, camera: meetCamera,
+  status: enumeration(['starting','joining','waiting','connected','ending','ended','failed']),
+  speech: enumeration(['disabled','idle','queued','thinking','generating','playing','failed']),
+  sync: enumeration(['off','pending','saved','retrying']), entries: number, savedEntries: number,
+  savedCharacters: number, lastSavedAt: number, lastTranscriptAt: number,
+  recording: flag, recordingError: flag, sendingVideo: flag, captions: flag, heardAudio: flag,
+  cameraError: flag, speechRejected: flag, createdAt: number, joinedAt: number, endedAt: number,
+  workspaceId: { type: 'string', nullable: true }, recordId: text, draft: text, error: text,
+  files: object({ audio: text, video: text }),
+})
+function meetOperation(method, path, summary, response, fields, required = []) {
+  const code = fields ? 202 : 200
+  const op = operation(method, 'meet/' + path, summary, code,
+    fields && { ...object(fields), ...(required.length ? { required } : {}), additionalProperties: false })
+  op.responses[code].content = jsonContent(response)
+  if (fields) op.responses[200] = { description: 'Replay of an accepted request', content: jsonContent(meetSession) }
+  if (path.endsWith('/say')) op.parameters.find(p => p.in === 'header').required = true
+  return op
+}
+meetOperation('get','status','Check whether the Mac is in a Google Meet call',object({
+  busy: flag, activeId: text, voice: text, worker: text, recordsOnAdmission: flag,
+  modes: { type: 'array', items: meetMode }, cameras: { type: 'array', items: meetCamera },
+}))
+const joinMeet = meetOperation('post','sessions','Join Google Meet with recording and transcription',meetSession,{
+  url: text, mode: meetMode, camera: meetCamera, consent: flag, dryRun: flag,
+  workspace: { ...text, maxLength: 160 }, title: { ...text, maxLength: 180 },
+}, ['url'])
+joinMeet.description = 'Send consent=true and an Idempotency-Key to join. Use dryRun=true for validation only. Omit workspace and title for local-only storage.'
+joinMeet.responses[200] = { description: 'Validation or replay', content: jsonContent({ oneOf: [
+  { ...meetSession, required: ['id'] }, { ...object({ dryRun: flag, busy: flag, mode: meetMode, camera: meetCamera, sync: flag }), required: ['dryRun'] },
+] }) }
+meetOperation('get','sessions/{id}','Check admission, media and private draft sync',meetSession)
+meetOperation('get','sessions/{id}/transcript','Read automatic transcript lines',object({ id: text, lines: { type:'array', items:text } }))
+for (const [action, summary, fields] of [
+  ['say','Speak a line with local Ming Tuned', { text: { ...text, minLength: 1, maxLength: 210 } }],
+  ['mode','Switch between speaking modes or lock speech off', { mode: meetMode }],
+  ['camera','Change the camera', { camera: meetCamera }],
+  ['nod','Nod once with a portrait', {}], ['end','Leave and save the call', {}],
+]) meetOperation('post','sessions/{id}/'+action,summary,meetSession,fields,Object.keys(fields))
+for (const media of ['audio','video'])
+  operation('get','meet/sessions/{id}/'+media,'Download the saved '+media).responses[200].content = { [media+'/mp4']: image }
 operation('get', 'media', 'List uploaded production media')
 operation('get', 'media/{id}', 'Read uploaded media metadata')
 operation('get', 'media/{id}/content', 'Download uploaded media')
@@ -315,7 +362,7 @@ for (const [url, methods] of Object.entries(paths)) {
     const path = url.slice(4)
     const response = operation.responses[202] ?? operation.responses[201] ?? operation.responses[200]
     let schema
-    if (path.startsWith('live/')) continue
+    if (path.startsWith('live/') || path.startsWith('meet/')) continue
     if (path === 'health') schema = object({ ready: flag, running: flag })
     else if (path === 'cloud' || path.startsWith('cloud/')) schema = cloudRef
     else if (path === 'queue' || (path === 'generations' && method === 'get'))
@@ -579,7 +626,7 @@ export const clientSpec = {
   paths: {
     ...Object.fromEntries(Object.entries(paths).filter(([path]) =>
       !path.startsWith('/v1/cloud/') && !path.startsWith('/v1/queue/')).map(([path, ops]) =>
-      [path, path.startsWith('/v1/live/') ? Object.fromEntries(Object.entries(ops).map(([method, op]) =>
+      [path, path.startsWith('/v1/live/') || path.startsWith('/v1/meet/') ? Object.fromEntries(Object.entries(ops).map(([method, op]) =>
         [method, { ...op, security: [{ bearerAuth: [] }] }])) : ops])),
     '/v1/cloud/enable': { post: { ...enable, security: [{ bearerAuth: [] }] } },
   },

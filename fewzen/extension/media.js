@@ -14,8 +14,9 @@
   const video=new MediaStreamTrackGenerator({kind:'video'})
   const videoWriter=video.writable.getWriter()
   const camera=new MediaStream([video])
-  let portrait=null
+  let portrait=null,listenOnly=false
   function selectCamera(cmd){
+    if(cmd.listenOnly)listenOnly=true
     portrait?.bitmap?.close()
     portrait=null
     if(cmd.name==='orb')return emit('diagnostic','Camera orb')
@@ -157,6 +158,10 @@
     level=Math.max(level*.8,Math.min(1,Math.max(...samples)*4))
     if(++ticks%3===0)drawCamera()
     if(active){
+      if(ticks%20===0&&performance.now()-admittedAt>4000){
+        const time=performance.now()
+        captions.poll(time,time-lastInput<3500||speech.length>0||time<quietUntil||thinking)
+      }
       const mix=new Float32Array(320)
       for(const input of sources.values()){
         const used=Math.min(input.length,mix.length)
@@ -221,7 +226,7 @@
       sendReady=true
       emit('diagnostic','Microphone sending packets')
     }
-    if(!sendReady&&performance.now()-admittedAt>10000)
+    if(!listenOnly&&!sendReady&&performance.now()-admittedAt>10000)
       emit('diagnostic','No outgoing microphone packets. Check the Meet microphone.')
     if(ticks-lastReport>250||lastReport===0){
       lastReport=ticks
@@ -260,6 +265,7 @@
     for(const input of sources.values())input.reader.cancel()
     clearInterval(check)
     panel.textContent=message
+    captions.flush()
     await recorder.stop()
     // The relay closes only this tab after it delivers the final media batch.
     if(click)setTimeout(()=>leaveButton()?.click(),3000)
@@ -274,6 +280,7 @@
   let prejoinCamera=false,missing=0,micAttempted=false,camAttempted=false
   const check=setInterval(()=>{
     if(!started||!document.body)return
+    if(listenOnly)find(/^(turn off microphone|mute microphone)/i)?.click()
     if(leaveButton()){
       missing=0
       if(!active){
@@ -283,7 +290,7 @@
         emit('ready')
       }
       if(performance.now()-admittedAt<8000){
-        if(!micAttempted){
+        if(!listenOnly&&!micAttempted){
           const btn=find(/^(turn on microphone|unmute microphone)/i)
           if(btn){micAttempted=true;btn.click()}
         }
@@ -291,10 +298,6 @@
           const btn=find(/^(turn on camera|start video)/i)
           if(btn){camAttempted=true;btn.click()}
         }
-      }
-      const now=performance.now()
-      if(now-admittedAt>4000){
-        captions.poll(now,now-lastInput<3500||speech.length>0||now<quietUntil||thinking)
       }
       void inspect()
     }else if(active){
@@ -322,10 +325,18 @@
       panel.textContent='Fewzen · Joining · Stop'
     }
     if(cmd.event==='leave'||cmd.event==='disconnected')return stop('Fewzen · Disconnected')
+    if(cmd.event==='silent'){
+      listenOnly=true
+      speech.length=0
+      offset=0
+      endOfSpeech=false
+      thinking=false
+      return
+    }
     if(cmd.event==='camera')return selectCamera(cmd)
     if(cmd.event==='nod'&&portrait)portrait.nodAt=performance.now()
     if(cmd.event==='tick')return tick()
-    if(!active)return
+    if(!active||listenOnly)return
     if(cmd.event==='idle')thinking=false
     if(cmd.event==='thinking'){
       thinking=true

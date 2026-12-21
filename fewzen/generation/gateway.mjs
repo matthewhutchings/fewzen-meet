@@ -1,6 +1,7 @@
 // Cloudflare Tunnel points only to this listener, never directly to Studio.
 import { createServer, request } from 'node:http'
 import { liveRoute } from './live-routes.mjs'
+import { meetRoute } from './meet-routes.mjs'
 import { timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -60,7 +61,8 @@ export function gateway({ hostname, username, password, token }, port = 8791) {
     const enable = !browser && req.url === '/v1/cloud/enable'
     const allow = method === 'POST' ? writeAPI.test(path) || enable :
       ['GET', 'HEAD'].includes(method) && (readRoutes.has(path) || readAPI.test(path))
-    if (!allow && (browser || !liveRoute(method, req.url))) return reject(403, 'Route unavailable remotely')
+    if (!allow && (browser || !(liveRoute(method, req.url) || meetRoute(method, req.url))))
+      return reject(403, 'Route unavailable remotely')
 
     const headers = {}
     for (const key of ['content-type', 'content-length', 'range', 'x-file-name', 'idempotency-key'])

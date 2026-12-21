@@ -334,6 +334,7 @@
           <option value="1">1 hour · $0.89 max</option>
           <option value="2">2 hours · $1.78 max</option>
         </select>
+        <button type="button" id="checkGPU">Check availability</button>
         <button type="button" id="startGPU">Start GPU</button
         ><button type="button" id="stopGPU" hidden>Stop GPU</button>
       </div>
@@ -1122,16 +1123,30 @@
         btn.disabled = false
       }
     }
+    $('checkGPU').onclick = async () => {
+      $('checkGPU').disabled = true
+      $('gpuError').textContent = 'Checking secure RTX 4090 availability…'
+      try {
+        const result = await api('/v1/cloud/enable', { minutes: 30, dryRun: true })
+        $('gpuError').textContent = result.capacity.detail
+      } catch (e) {
+        $('gpuError').textContent = e.message
+      } finally {
+        $('checkGPU').disabled = false
+      }
+    }
     $('startGPU').onclick = () => manageGPU('start')
     $('stopGPU').onclick = () => manageGPU('stop')
     function cloudStatus(data) {
+      const previous = gpu.status
       gpu = data.cloud ?? { status: 'offline' }
       const mac = location.hostname === '127.0.0.1'
       const allocated = gpu.stopAt > Date.now()
       const waiting = data.jobs.filter(
         (j) => j.worker === 'runpod' && j.phase !== 'compose' && j.status === 'queued',
       ).length
-      const label = gpu.status === 'online' && !gpu.wide ? 'loading neural models' : gpu.status
+      const label = gpu.status === 'online' && !gpu.wide ? 'loading neural models'
+        : gpu.status === 'error' && !allocated ? 'last operation failed' : gpu.status
       $('gpuStatus').textContent = 'RunPod · ' + label + (waiting ? ' · ' + waiting + ' waiting' : '')
       $('gpuInfo').textContent =
         gpu.detail ||
@@ -1142,7 +1157,8 @@
               ? 'Cloud jobs wait offline. GPU shuts down after 5 idle minutes.'
               : 'Start the GPU on the Mac or use POST /v1/cloud/enable with a Studio bearer token. Cloud jobs wait while offline.')
       $('gpuControls').hidden = !mac
-      $('hours').hidden = $('startGPU').hidden = allocated || ['starting', 'stopping'].includes(gpu.status)
+      if (['starting', 'online'].includes(gpu.status) && gpu.status !== previous) $('gpuError').textContent = ''
+      $('checkGPU').hidden = $('hours').hidden = $('startGPU').hidden = allocated || ['starting', 'stopping'].includes(gpu.status)
       $('stopGPU').hidden = !allocated || ['starting', 'stopping'].includes(gpu.status)
       $('stopGPU').disabled =
         gpu.busy ||

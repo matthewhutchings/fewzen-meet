@@ -1,6 +1,6 @@
 # Fewzen Meet · local Google Meet pilot
 
-One Mac launcher runs the meeting participant in Joinly v0.5.4, with Whisper and Kokoro in Docker and Qwen3 8B in Ollama on the Mac. The paired Chrome camera can display the speech-reactive orb or a selected portrait. Google Meet still requires internet. No paid meeting API or external inference key is needed.
+The paired Chrome joiner uses local Whisper or Google Meet captions for transcription, Qwen3 8B for wake-word replies and local Ming Tuned for speech. The paired Chrome camera can display the speech-reactive orb or a selected portrait. Google Meet still requires internet. No paid meeting API or external inference key is needed.
 
 ## Record a scripted video
 
@@ -18,6 +18,12 @@ Run one command from the repository root. Each Meet command asks for a link. You
 | Orb | `./Fewzen.command --meet orb` | `./Fewzen.command --speech orb` |
 
 Double-click the launcher and choose **M** or **A** for the same choices. A bare Meet URL and option **9** still start with the orb. The separate Joinly flows retain their existing orb. Camera choice grants no workspace access. Portraits need the rendered files below. Run the local portrait preview first on a new installation.
+
+### Listen and sync a private draft
+
+After everyone agrees to AI participation, recording and transcript sharing, run `./Fewzen.command --listen "https://meet.google.com/abc-defg-hij" "Company name" "Call title"` with your link and workspace. Use the workspace UUID when company names are ambiguous. Chrome stays speech-locked. The launcher prints the private draft URL on the first successful save and checks for new entries every five seconds. A revision can update an existing entry without changing the entry count. Verify that text arrives while someone is speaking. Meet captions can work even if the recorded audio track is silent.
+
+Reload **Fewzen Meet Local** from Chrome Extensions after the last call ends to activate updated caption handling. Reloading during a call disconnects the recorder.
 
 ### While the Chrome meeting is running
 
@@ -76,7 +82,7 @@ Use a Mac with Docker Desktop, Ollama and Node 22+. From the fork root run `zsh 
 ## Use your existing fewzen.com Chrome profile on macOS
 
 1. Once, run `./Fewzen.command` and choose **0**. In the fewzen.com profile, enable Developer mode in Chrome Extensions, click **Load unpacked** and select the **fewzen/extension** directory highlighted in Finder. If already installed, reload it and accept the updated Meet permission. Install in only one profile. Keep the local pairing file private.
-2. Leave a normal Chrome window open in that profile with the desired Google account signed in. Start Docker Desktop and Ollama. After obtaining consent for audio and video recording and transcription, run `./Fewzen.command https://meet.google.com/abc-defg-hij` with your link, or choose **9** and paste it. Leave the terminal running. The extension checks when the local connection page opens and every 30 seconds. It activates a locally muted Meet tab for joining, then restores your previous tab after admission if you have not switched away. It clicks **Join here too** when you’re already on the call, preserving the original connection. It retries **Join here too** up to twice if the control remains available. It never selects **Switch here**. For a first connection it uses **Join now** or **Ask to join**. The host may still need to admit the account.
+2. Leave a normal Chrome window open in that profile with the desired Google account signed in. Start Docker Desktop and Ollama. After obtaining consent for audio and video recording and transcription, run `./Fewzen.command https://meet.google.com/abc-defg-hij` with your link, or choose **9** and paste it. Leave the terminal running. The extension checks when the local connection page opens and every 30 seconds. It activates a locally muted Meet tab and keeps it selected. Leave it visible so Meet continues rendering captions during the call. It clicks **Join here too** when you’re already on the call, preserving the original connection. It retries **Join here too** up to twice if the control remains available. It never selects **Switch here**. For a first connection it uses **Join now** or **Ask to join**. The host may still need to admit the account.
 3. Speak from your original call or a separate participant account. Type `leave` in Terminal to close the bot tab. If Meet needs a sign-in, permission or account choice, check the tab manually. No calendar access is used.
 
 Option **8** opens a regular manual call. Option **9** uses the account’s identity, the selected camera and a synthetic microphone. Incoming speech is mixed under the label Meeting. The audio goes to local Docker speech processing and the transcript stays local. Chrome and Meet may change behaviour, so verify audio and video with a second participant before relying on it.

@@ -3,6 +3,7 @@ import { readFileSync, existsSync, unlinkSync, openSync, closeSync, mkdirSync } 
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { checkCapacity, rateLimit } from '../runpod/provider.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const dir = join(root, '.fewzen-avatar/cloud-queue')
@@ -36,7 +37,7 @@ export function cloudManager() {
     lastUse = Date.now(),
     polling = false,
     available = {}
-  const current = () => ({ status, detail, stopAt: until || undefined, rateLimit: 0.89, ...available })
+  const current = () => ({ status, detail, stopAt: until || undefined, rateLimit, ...available })
   function command(start, hours, keepWarm = false) {
     if (op) throw Object.assign(Error('Cloud operation in progress'), { status: 409 })
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -50,7 +51,7 @@ export function cloudManager() {
         {
           cwd: root,
           detached: true,
-          stdio: ['ignore', log, log],
+          stdio: start ? ['ignore', log, log, 'ipc'] : ['ignore', log, log],
           env: { ...process.env, FEWZEN_BATCH_POD: '1' },
         },
       )
@@ -62,20 +63,26 @@ export function cloudManager() {
     detail = ''
     available = {}
     lastUse = Date.now()
+    op.once('message', message => {
+      if (typeof message?.detail === 'string') detail = message.detail
+    })
     op.on('error', () => {
       detail = 'Failed to run GPU manager'
     })
     op.once('close', (code) => {
       op = null
-      if (!code && !start) {
+      if (code === 0 && !start) {
         try {
           unlinkSync(state)
         } catch {}
         until = 0
         status = 'offline'
-      } else if (code) {
+      } else if (code !== 0) {
         status = 'error'
-        detail = 'Check .fewzen-avatar/cloud-queue/deployment.log and RunPod status'
+        if (!existsSync(state)) until = 0
+        detail ||= start
+          ? 'GPU setup interrupted. Check RunPod and the deployment log before retrying.'
+          : 'Could not confirm shutdown. Check RunPod for active charges.'
       } else {
         lastUse = Date.now()
         status = 'connecting'
@@ -130,6 +137,7 @@ export function cloudManager() {
   timer.unref()
   return {
     current,
+    checkCapacity,
     close: () => clearInterval(timer),
     ready(job) {
       return (

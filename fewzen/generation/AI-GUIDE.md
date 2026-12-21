@@ -229,7 +229,7 @@ Hybrid jobs pass through `voice`, `gpu` and `compose`. They can return to `queue
 
 Check `GET /v1/cloud` first. Keep the original job ID if the renderer is starting or busy. Submitting a job never starts a paid session.
 
-To check access **without spending money**, send `POST /v1/cloud/enable` with `{"minutes":30,"dryRun":true}`, the Studio bearer token and JSON content type. HTTP 200 with `dryRun: true` confirms the gateway accepted your credentials and Studio validated the request. This does not reserve a GPU or check provider capacity.
+To check access **without spending money**, send `POST /v1/cloud/enable` with `{"minutes":30,"dryRun":true}`, the Studio bearer token and JSON content type. HTTP 200 with `dryRun: true` confirms the gateway accepted your credentials and Studio validated the request. Studio checks secure RTX 4090 availability at up to $0.89 per hour in Romania and Iceland. Read `capacity.available` and `capacity.detail`. A failed check also returns HTTP 200 with `available: false`. The check does not reserve a GPU. Stock can change before launch.
 
 Use the exact path with no trailing slash or query string. HTTP 401 means authentication failed. For HTTP 403 check that you are using a server-side HTTP client with the Studio bearer token. Dashboard login cannot enable paid compute. HTTP 405 means the method must be POST.
 
@@ -320,3 +320,45 @@ Use the Studio bearer token. Check `GET /v1/live/status` for `enabled`, `busy` a
 4. Read `GET /v1/live/sessions/{id}` for `waiting`, `connected` or `ended`. The session lasts at most 30 minutes and respects the GPU deadline. `stopAt` uses Unix milliseconds.
 5. End with `POST /v1/live/sessions/{id}/end` and `{}`. The live GPU shuts down after five idle minutes or at its deadline, including setup. No automatic renewal.
 6. With the caller’s permission, `GET /v1/live/sessions/{id}/transcript` returns temporary captions. They can contain interrupted replies. A 403 means sharing is off. Session data expires 30 minutes after the call or when the service restarts.
+
+## 10. Join Google Meet
+
+Use the Studio bearer token. Only join when authorised to participate as AI, record and transcribe. Confirm permission to sync the transcript before specifying a workspace. Inform participants before calling the API. The joiner makes no automatic announcement.
+
+Check `GET /v1/meet/status`. A busy Mac can have one API call, identified by `activeId`, or a separate Terminal call that the API cannot control. To validate the request and check occupancy without joining, use the following example.
+
+```http
+POST /v1/meet/sessions
+Content-Type: application/json
+Idempotency-Key: unique-call-key
+
+{"url":"https://meet.google.com/abc-defg-hij","mode":"silent","camera":"business","dryRun":true}
+```
+
+Replace the link, remove `dryRun` and include `"consent":true` to actually join. Use a new key per call. A dry run checks format and occupancy only. To create a private Fewzen draft on admission, add `workspace` (exact company name or workspace UUID) and optionally `title`. Omit both for local-only capture. New transcript entries sync about every five seconds. Audio and video stay on the Mac unless downloaded.
+
+| Mode | Behaviour |
+|---|---|
+| `silent` (default) | Locks out all speech. Portraits blink and nod intermittently when speech is detected. |
+| `manual` | Speaks only when you submit a line. |
+| `wake` | Also responds to speech addressed to “Fewzen”. Automatic transcription can mishear the wake word. |
+
+Both speaking modes use local Ming Tuned. No GPU rental or external rendering is required. The portrait uses listening and nodding clips, without speech lip sync.
+
+Save the returned `path`. Poll it every 3–5 seconds. HTTP 202 acknowledges a request. Wait for `connected` before giving commands. Check `recording`, `sendingVideo`, `heardAudio`, `entries`, `sync`, `savedEntries` and `draft` separately. Audio can be silent even when captions provide text. Review entries before relying on them.
+
+Keep the Meet tab visible for caption updates. Compare `lastTranscriptAt` with `lastSavedAt` (Unix milliseconds) and check `savedCharacters`. A corrected caption can change the draft while the number of entries stays the same.
+
+Append the following suffixes to the session path. Use JSON for every POST.
+
+| Request | Body or result |
+|---|---|
+| POST `/say` | `{"text":"Thanks for joining."}` up to 210 characters on one line. Use a fresh Idempotency-Key per line and wait for `speech` to return to `idle`. |
+| POST `/mode` | `{"mode":"manual"}` or `{"mode":"wake"}` between turns. Choosing `silent` locks speech off for the rest of the session. |
+| POST `/camera` | `{"camera":"studio"}` or choose `business`, `relaxed` or `orb`. |
+| POST `/nod` | `{}` for one nod with a portrait. |
+| GET `/transcript` | Timestamped `lines`, including confirmed playback. |
+| POST `/end` | `{}` to leave and finish saving. |
+| GET `/audio` or `/video` | After the call, follow available `files` links for M4A or MP4. |
+
+After a timeout check status first. Retry a join or speech request only with the original key and identical JSON while the session is retained. A 409 means the Mac or speaker is busy, the session is in the wrong state or the key was reused with different input. Wait for `ended` or `failed` and check the final sync and files. API access and retry keys expire 30 minutes after the session closes or when Studio restarts. Local recordings and saved Fewzen drafts remain.

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fewzen Meet Local",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Connect a launcher-started Meet tab to Fewzen\u2019s local speech engine.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4wjSJzIO0RowrDKGsGOEkDi8Y5eSU/kewB5fJ2h7fd8n3cye2FsH13+xbiZRSwL6CzATQ7p/UDV7xYTrrxoCXJApc8RPLUqn/1FS8CpfLq5izaKPhP2bYJXBo5rZzRAJim0k0fSKy95wfivPZP7+lncCcQ8PX3MxP7T5TDkDcaZ1r+emrDkCCAwoO1FxUE1GQPRWJY+gYHVH2fFxC6eXAoEmDv7xfd4f08FdU72SHYNvuNXuIcULqY9t4U4EtQqmAASeFDUb0HxIMDrD/G/ogvJRgEcYk5RSWyBpOgYcMUUd3v9vPHfCq53ux6fVJTMLQGzc7k6g5Sd4d3o9mqRcaQIDAQAB",
   "host_permissions": [

@@ -13,6 +13,8 @@ import { shots, catalogue, jpeg } from './scenes.mjs'
 import { spec, clientSpec } from './spec.mjs'
 import { guide, markdown } from './guide.mjs'
 import { liveRoute } from './live-routes.mjs'
+import { meetRoute } from './meet-routes.mjs'
+import { meetController } from './meet.mjs'
 import { chat } from './chat.mjs'
 import { cloudManager } from './cloud.mjs'
 import { recordingCopy } from './routing.mjs'
@@ -239,7 +241,7 @@ export function subnet(address, prefix) {
   return clients
 }
 
-export async function start(home, port, address, cloud = null, livePort = null) {
+export async function start(home, port, address, cloud = null, livePort = null, meet = meetController()) {
   process.umask(0o077)
   await mkdir(join(home, 'assets'), { recursive: true })
   let clients
@@ -304,6 +306,13 @@ export async function start(home, port, address, cloud = null, livePort = null) 
         check(page, 'Unknown guide topic. See /v1/guide for available topics.', 404)
         return send(page)
       }
+      if (meetRoute(req.method, req.url)) {
+        check(localAddress === '127.0.0.1', 'Meet requires the authenticated gateway or this Mac', 403)
+        if (post) check(h['content-type']?.split(';')[0] === 'application/json', 'Send JSON', 415)
+        const result = await meet.handle(req.method, path, post ? await json(req) : undefined, h['idempotency-key'])
+        if (result.file) return await download(req, res, result.file, result.name)
+        return send(result.data, result.status)
+      }
       if (liveRoute(req.method, req.url)) {
         check(localAddress === '127.0.0.1', 'Live access requires the authenticated gateway or this Mac', 403)
         check(livePort, 'Live service disabled', 503)
@@ -332,7 +341,8 @@ export async function start(home, port, address, cloud = null, livePort = null) 
           // A misspelled or non-boolean test flag must never fall through to billing.
           if (Object.hasOwn(data, 'dryRun')) {
             check(data.dryRun === true, 'Use dryRun: true to check access without starting RunPod')
-            return send({ dryRun: true, minutes: 30, status: cloud.current().status })
+            const capacity = await cloud.checkCapacity()
+            return send({ dryRun: true, minutes: 30, status: cloud.current().status, capacity })
           }
           return send(cloud.start(0.5, false), 202)
         }
@@ -473,6 +483,7 @@ export async function start(home, port, address, cloud = null, livePort = null) 
     url: 'http://127.0.0.1:' + server.address().port,
     lanUrl: lan && 'http://' + address + ':' + server.address().port,
     close() {
+      meet.close()
       for (const res of streams) res.end()
       server.close()
       lan?.close()

@@ -52,8 +52,51 @@ export function session(workspaceId,version){
   return {workspaceId,version,id:'meet-'+randomUUID(),date:now.toLocaleDateString('sv-SE',{timeZone:'Europe/London'}),
     lines:[],ended:false,previous:null,pending:null}
 }
+// A revision may replace only the exact tail of consecutive Meet captions.
+// It cannot edit a Whisper segment, an AI reply or another session.
+function reviseCaption(lines,event){
+  const prefix=/^\[[^\]]+\] Meet captions: /
+  const after=event.text
+  let tail=''
+  for(let i=lines.length-1;i>=0&&tail.length<4000;i--){
+    const tag=lines[i].match(prefix)?.[0]
+    if(!tag)break
+    const body=lines[i].slice(tag.length)
+    tail=body+(tail?' '+tail:'')
+    let next
+    if(event.replace&&tail.endsWith(event.replace)){
+      next=tail.slice(0,-event.replace.length)+after
+    }else if(!event.replace&&after.length>=1400){
+      // Older extensions replay a 1,500-character window after corrections.
+      // Only rebase when most of that window has a unique, exact overlap.
+      const anchor=after.slice(0,800)
+      const at=tail.lastIndexOf(anchor)
+      if(at<0||tail.indexOf(anchor)!==at||tail.length-at>after.length+150)continue
+      next=tail.slice(0,at)+after
+    }else continue
+    if(!next.trim()||next===tail)return false
+    let common=0
+    while(common<tail.length&&tail[common]===next[common])common++
+    event.text=next.slice(common).trim()
+    lines.splice(i,lines.length-i,tag+next.trim())
+    return true
+  }
+}
 export function ingest(state,event){
-  if(!['user.message','voice.text'].includes(event.event)||!event.text?.trim()) return false
+  if(!['user.message','voice.text'].includes(event.event)||typeof event.text!=='string')return false
+  if(event.event==='user.message'&&event.speaker==='Meet captions'){
+    if(event.replace||event.text.length>=1400){
+      const changed=reviseCaption(state.lines,event)
+      if(changed!==undefined)return changed
+    }
+    if(/^[,.?!:]+$/.test(event.text.trim())){
+      const last=state.lines.at(-1)
+      if(!/^\[[^\]]+\] Meet captions: /.test(last)||last.endsWith(event.text.trim()))return false
+      state.lines[state.lines.length-1]+=event.text.trim()
+      return true
+    }
+  }
+  if(!event.text.trim())return false
   const who=event.event==='voice.text'?'Fewzen AI':event.speaker||'Guest'
   const time=event.timestamp||new Date().toISOString()
   const line='['+time+'] '+who+': '+event.text.trim()
@@ -62,16 +105,20 @@ export function ingest(state,event){
   return true
 }
 function draft(s){
+  if(s.admitted)return {id:s.id,title:s.title,date:s.date,
+    summary:(s.ended?'Session closed':'Live transcription')+' · '+(s.lines.length?s.lines.length+' unverified transcript entries.':s.ended?'No speech captured.':'Waiting for speech.'),
+    nextStep:'Check the transcript against the recording and confirm any agreed actions.',
+    ...(s.lines.length?{transcript:s.lines.join('\n')}:{})}
   return {id:s.id,title:'Fewzen AI · Google Meet · '+s.date,date:s.date,
     summary:(s.ended?'Session closed':'Live transcription')+' · '+s.lines.length+' entries. Unverified speech recognition and AI responses.',
     nextStep:'Review transcript and confirm actions before sharing.', transcript:s.lines.join('\n')}
 }
 export async function flush(s,api,persist){
-  if(!s.lines.length)return
+  if(!s.lines.length&&!s.admitted)return
   for(let attempts=0; attempts<4; attempts++){
     if(!s.pending){
       const data=draft(s)
-      if(data.transcript.length>100000)throw Error('Transcript exceeds Fewzen limit. Full copy retained locally.')
+      if(data.transcript?.length>100000)throw Error('Transcript exceeds Fewzen limit. Full copy retained locally.')
       if(s.previous?.summary===data.summary && s.previous.transcript===data.transcript)return
       s.pending={data,workspaceId:s.workspaceId,expectedVersion:s.version,requestId:randomUUID()}
       persist()
@@ -87,7 +134,8 @@ export async function flush(s,api,persist){
       if(e.message!=='conflict')throw e
       const fresh=await api.call('get_workspace',{workspaceId:s.workspaceId})
       const current=fresh.snapshot.meetings?.find(m=>m.id===s.id)
-      if(s.previous ? !current || Object.entries(s.previous).some(([k,v])=>current[k]!==v) : current)
+      if(s.previous ? !current || Object.entries(s.previous).some(([k,v])=>current[k]!==v) ||
+        (current.transcript??'')!==(s.previous.transcript??'') || (current.publication&&current.publication!=='draft') : current)
         throw Error('Meeting edited remotely. Automatic overwrite blocked.')
       s.version=fresh.version
       s.pending=null

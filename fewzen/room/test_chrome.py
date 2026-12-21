@@ -58,17 +58,30 @@ async def run():
             if page:
                 break
             await asyncio.sleep(.5)
-        assert page, "No background Meet tab"
+        assert page, "No Meet tab"
         worker=context.service_workers[0]
         tabs=await worker.evaluate("async()=> (await chrome.tabs.query({})).map(t=>[t.active,t.mutedInfo.muted])")
         print("active, muted",tabs)
         await page.wait_for_timeout(5200)
         tabs=await worker.evaluate("async()=> (await chrome.tabs.query({})).map(t=>[t.active,t.mutedInfo.muted])")
-        assert [False,True] in tabs
+        assert [True,True] in tabs
         assert await page.evaluate("window.joins===1 && !window.switched && !window.wrongJoin")
         print("PASS: Join here too selected once, no transfer or regular join")
         print("initial recording frames",sum(e["type"]=="record" for e in events))
         assert any(e["type"]=="ready" for e in events)
+        await page.evaluate("""()=>{
+          const region=document.createElement('div')
+          region.setAttribute('aria-label','Captions')
+          document.body.append(region)
+          let index=0
+          const timer=setInterval(()=>{
+            region.innerText+=' word'+(++index)
+            if(index===24)clearInterval(timer)
+          },250)
+        }""")
+        await page.wait_for_timeout(4500)
+        assert any(e["type"]=="caption" and "word1" in e["audio"] for e in events)
+        print("PASS: captions delivered during continuous speech")
         await page.evaluate("""async()=>{
           window.stream=await navigator.mediaDevices.getUserMedia({audio:true,video:true})
           const a=new RTCPeerConnection(),b=new RTCPeerConnection()
@@ -114,12 +127,13 @@ async def run():
         assert (await get())["event"]=="loaded"
         send(type="ready")
         assert (await get())["event"]=="ready"
-        send(type="say",text="Hello everyone, the meeting will start on Tuesday morning.")
-        while True:
-            e=await get()
-            queue.append(e)
-            if e["event"]=="audioEnd":
-                break
+        # Chrome now receives 24 kHz Ming samples directly from the Mac.
+        # Mount a local Ming test line saying "Tuesday" at /fixture.json.
+        fixture=json.loads(Path("/fixture.json").read_text())
+        assert fixture["generator"]=="ming-tuned"
+        for chunk in fixture["audio"]:
+            queue.append(dict(event="audio",audio=chunk))
+        queue.append(dict(event="audioEnd"))
         await page.wait_for_timeout(11500)
 
         print(set(e["audio"] for e in events if e["type"]=="diagnostic"))

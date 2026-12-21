@@ -4,10 +4,11 @@ import {promisify} from 'node:util'
 const exec=promisify(execFile)
 const flags=['-nostdin','-v','error','-n']
 
-export function recording(base){
+export function recording(base,onError=()=>{}){
   const raw=base+'.s16le',silent=base+'.video.mkv',audio=base+'.m4a',video=base+'.mp4'
   let fd,encoder,exit,seq=0,failed=false,complete=false,lastStatus=''
   function fail(message){
+    if(!failed)onError()
     if(!failed)console.error('Recording issue:',message)
     failed=true
   }
@@ -47,10 +48,10 @@ export function recording(base){
     }catch(err){fail(err.message)}
   }
   async function finish(){
-    if(fd===undefined){console.error('No media frames received. Check the extension version.');return}
+    if(fd===undefined){fail('No media frames received. Check the extension version.');return}
     closeSync(fd)
     encoder.stdin.end()
-    if(!complete||failed)console.error('Recording interrupted. Saving the available media.')
+    if(!complete||failed)fail('Recording interrupted. Saving the available media.')
     console.log('Saving video and audio…')
     try{
       await exec('ffmpeg',[...flags,'-f','s16le','-ar','24000','-ac','1','-i',raw,
@@ -64,7 +65,8 @@ export function recording(base){
       console.log('Video:',video)
       if(complete&&!failed){unlinkSync(raw);unlinkSync(silent)}
     }catch(error){
-      console.error('Conversion failed. Keeping intermediate files:',base,error.stderr||error.message)
+      fail('Conversion failed. Keeping intermediate files.')
+      console.error(base,error.stderr||error.message)
     }
   }
   return {event,finish}

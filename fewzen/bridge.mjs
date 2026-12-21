@@ -55,6 +55,10 @@ export async function bridge(url,send,port=47831,onMedia=()=>{}){
         onMedia(e)
         if(e.type==='caption'&&typeof e.audio==='string'&&e.audio.length<=1500)
           send('caption',e.audio.replace(/[\u0000-\u001f\u007f-\u009f]/g,' '))
+        if(e.type==='captionEdit'&&typeof e.audio?.before==='string'&&typeof e.audio.after==='string'&&
+          e.audio.before.length>0&&e.audio.before.length<=360&&e.audio.after.length<=1500&&
+          !/[\x00-\x1f\x7f-\x9f]/.test(e.audio.before+e.audio.after))
+          send('caption',e.audio.after,e.audio.before)
         if(['ready','played','leave','clicked','waiting','blocked'].includes(e.type))send(e.type)
         if(e.type==='pcm' && typeof e.audio==='string' && e.audio.length<=24000)send('pcm',undefined,e.audio)
       }

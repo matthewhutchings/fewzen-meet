@@ -4,6 +4,8 @@ cd "${0:A:h}"
 export PATH="/Applications/Docker.app/Contents/Resources/bin:/Applications/Ollama.app/Contents/Resources:$HOME/.nvm/versions/node/v24.20.0/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 usage(){
   print 'Fewzen.command --meet <orb|business|studio|relaxed> [Meet URL]'
+  print 'Fewzen.command --listen <Meet URL> <Fewzen company or workspace ID> [meeting title]'
+  print '  Silent Business portrait, local recording and private transcript sync. Commands: nod, leave'
   print 'Fewzen.command --render [business|studio|relaxed] [recording.wav] [--expressive] [--engine live|detail|flashhead|metal|cached|reference]'
   print '  Live and Detail also accept --trained, --adaptive, --restore, --stable or --driver-only'
   print 'Fewzen.command --render relaxed [chuckle.wav] --laugh   Rehearse one laugh locally'
@@ -133,6 +135,11 @@ case ${1:-} in
     (( $# <= 2 )) || { usage; exit 1; }
     option=A
     camera=${2-relaxed} ;;
+  --listen)
+    (( $# == 3 || $# == 4 )) && [[ -n $2 && -n $3 ]] || { usage; exit 1; }
+    export FEWZEN_MEET_URL="$2" FEWZEN_CAMERA=business FEWZEN_MEET_WORKSPACE="$3" FEWZEN_MEET_TITLE="${4:-}"
+    option=9
+    camera=business ;;
   --meet)
     (( $# >= 2 && $# <= 3 )) || { usage; exit 1; }
     option=9
@@ -211,6 +218,10 @@ elif [[ $option == [12679] ]]; then
   if [[ $option == 9 ]]; then
     command -v ffmpeg >/dev/null || { print 'Chrome recording requires FFmpeg.'; exit 1; }
     docker info >/dev/null 2>&1 || { print 'Start Docker Desktop first.'; exit 1; }
+    if [[ ${1:-} == --listen ]]; then
+      umask 077
+      exec caffeinate -i node fewzen/local.mjs --chrome --listen-only
+    fi
     curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1 || { print 'Start Ollama first.'; exit 1; }
     umask 077
     exec node fewzen/local.mjs --local --chrome

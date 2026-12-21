@@ -69,8 +69,11 @@ test('only a bearer client can explicitly enable a fixed half-hour RunPod sessio
   const home = await mkdtemp(join(tmpdir(), 'fewzen-enable-'))
   const calls = []
   const current = () => ({ status: calls.length ? 'starting' : 'offline' })
+  const capacity = { available: false, detail: 'No secure RTX 4090 available.' }
+  let checks = 0
   const service = await studio(home, 0, undefined, {
     current, ready: () => false, touch() {}, close() {},
+    async checkCapacity() { checks++; return capacity },
     start(...args) {
       if (calls.length) throw Object.assign(Error('Already starting'), { status: 409 })
       calls.push(args)
@@ -120,7 +123,7 @@ test('only a bearer client can explicitly enable a fixed half-hour RunPod sessio
   assert.equal(discovery.body.paths['/v1/cloud/stop'], undefined)
   const probe = { ...fixed, dryRun: true }
   assert.equal((await send(probe, basic)).status, 403)
-  assert.deepEqual(await send(probe), { status: 200, body: { ...probe, status: 'offline' } })
+  assert.deepEqual(await send(probe), { status: 200, body: { ...probe, status: 'offline', capacity } })
   for (const dryRun of [false, 1, null, 'true', 'false'])
     assert.equal((await send({ ...fixed, dryRun })).status, 422)
   for (const body of [null, [], {}, { hours: 1 }, { minutes: '30' }, { minutes: 15 }, { minutes: 60 },
@@ -128,9 +131,10 @@ test('only a bearer client can explicitly enable a fixed half-hour RunPod sessio
     { ...fixed, keepWarm: true }, { ...fixed, hours: 2 }])
     assert.equal((await send(body)).status, 422)
   assert.deepEqual(calls, [])
+  assert.equal(checks, 1)
   const results = await Promise.all([send(fixed), send(fixed)])
   assert.deepEqual(results.map(r => r.status).sort(), [202, 409])
-  assert.deepEqual(await send(probe), { status: 200, body: { ...probe, status: 'starting' } })
+  assert.deepEqual(await send(probe), { status: 200, body: { ...probe, status: 'starting', capacity } })
   assert.deepEqual(calls, [[0.5, false]])
   assert.deepEqual(results.find(r => r.status === 202).body, { status: 'starting' })
   assert.deepEqual(await send(undefined, api, '/v1/cloud'), { status: 200, body: { status: 'starting' } })

@@ -19,9 +19,8 @@ async function pending(){
   const {target,signature}=await res.json()
   if(signature!==await mac(nonce+target) ||
      !/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}#fewzen=47831-[a-f0-9]{48}$/.test(target))return
-  const [previous]=await chrome.tabs.query({windowId:win.id,active:true})
   const tab=await chrome.tabs.create({windowId:win.id,active:false,url:'about:blank'})
-  await chrome.storage.session.set({[tab.id]:target,['restore-'+tab.id]:previous?.id??null})
+  await chrome.storage.session.set({[tab.id]:target})
   await chrome.tabs.update(tab.id,{muted:true,autoDiscardable:false})
   await chrome.tabs.update(tab.id,{active:true,url:target})
 }
@@ -34,24 +33,14 @@ chrome.tabs.onUpdated.addListener((_id,change)=>{
 chrome.alarms.onAlarm.addListener(check)
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('fewzen',{periodInMinutes:0.5});check()})
 chrome.runtime.onStartup.addListener(()=>{chrome.alarms.create('fewzen',{periodInMinutes:0.5});check()})
-chrome.tabs.onRemoved.addListener(id=>chrome.storage.session.remove([String(id),'restore-'+id]))
+chrome.tabs.onRemoved.addListener(id=>chrome.storage.session.remove(String(id)))
 
 async function relay(msg,sender){
   const id=sender.tab.id
   const target=(await chrome.storage.session.get(String(id)))[id]
   if(!target||target!==sender.url.split(/[?#]/)[0]+'#fewzen='+msg.port+'-'+msg.secret)return null
-  if(msg.events.some(e=>e.type==='ready')){
-    // Don't steal focus if the user switched tabs during admission.
-    const key='restore-'+id
-    const previous=(await chrome.storage.session.get(key))[key]
-    await chrome.storage.session.remove(key)
-    if(previous)try{
-      const old=await chrome.tabs.get(previous)
-      const current=await chrome.tabs.get(id)
-      if(current.active && current.windowId===old.windowId)
-        await chrome.tabs.update(old.id,{active:true})
-    }catch{} // The prior tab may already be closed.
-  }
+  // Keep the joined tab selected. Meet can suspend caption rendering when
+  // a background tab is hidden. Never refocus if the user switches away.
   let commands
   try{
     const res=await post(msg.secret,{events:msg.events})
